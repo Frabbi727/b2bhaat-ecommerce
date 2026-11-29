@@ -3,12 +3,14 @@
 namespace App\Services\Cart;
 
 use App\Models\Coupon;
+use App\Models\MixMatchOffer;
 use App\Models\Product;
 use App\Models\ProductPrice;
 use App\Models\ProductVariation;
 use App\Models\SalesChannel;
 use App\Services\Formatting\Money;
 use App\Services\Promotions\FlashSalePricing;
+use App\Services\Promotions\MixMatchPricing;
 use DomainException;
 use Exception;
 use Illuminate\Support\Collection;
@@ -78,14 +80,11 @@ class CartSessionService
     public function addItem(int $productId, ?int $variationId, string $channelSlug, int $quantity, ?float $overrideUnitPrice = null, ?int $rfqId = null): void
     {
         $this->putItem($productId, $variationId, $channelSlug, $quantity, $overrideUnitPrice, enforceLotMoq: true, rfqId: $rfqId);
-
-        if ($channelSlug === SalesChannel::WHOLESALE) {
-            $this->repriceWholesaleGroup($productId);
-        }
     }
 
     /**
-     * Add a wholesale matrix lot (variation id => quantity) in one step; the MOQ applies to the lot total.
+     * Add a wholesale matrix lot (variation id => quantity) in one step; the MOQ applies to the lot total,
+     * unless the product is in a live Mix & Match offer (R3: checkout then checks the group).
      *
      * @param  array<int, int>  $variationQuantities
      *
@@ -96,13 +95,13 @@ class CartSessionService
         $variationQuantities = array_filter(array_map('intval', $variationQuantities), fn (int $qty) => $qty > 0);
         $lotTotal = $this->lotQuantity($productId) + array_sum($variationQuantities);
         $moq = $this->wholesaleMinimumQuantity($productId);
+        $product = Product::with('variations')->find($productId);
 
-        if ($moq !== null && $lotTotal < $moq) {
+        if ($moq !== null && $lotTotal < $moq && ! $this->isInOffer($product)) {
             throw new Exception("Wholesale minimum order quantity is {$moq}. You requested {$lotTotal}.");
         }
 
         // INV-5: check every option first, so a lot with one switched-off option adds nothing
-        $product = Product::with('variations')->find($productId);
         if ($product) {
             foreach (array_keys($variationQuantities) as $variationId) {
                 $this->assertSellableOption($product, (int) $variationId);
@@ -110,10 +109,10 @@ class CartSessionService
         }
 
         foreach ($variationQuantities as $variationId => $qty) {
-            $this->putItem($productId, (int) $variationId, SalesChannel::WHOLESALE, $qty, null, enforceLotMoq: false);
+            $this->putItem($productId, (int) $variationId, SalesChannel::WHOLESALE, $qty, null, enforceLotMoq: false, repriceCart: false);
         }
 
-        $this->repriceWholesaleGroup($productId);
+        $this->repriceAllLines();
     }
 
     /**
@@ -144,7 +143,7 @@ class CartSessionService
         return $variation;
     }
 
-    private function putItem(int $productId, ?int $variationId, string $channelSlug, int $quantity, ?float $overrideUnitPrice, bool $enforceLotMoq, ?int $rfqId = null): void
+    private function putItem(int $productId, ?int $variationId, string $channelSlug, int $quantity, ?float $overrideUnitPrice, bool $enforceLotMoq, ?int $rfqId = null, bool $repriceCart = true): void
     {
         // WA-CHK-02: every add goes through here, so a zero or negative quantity can never lower a cart
         if ($quantity < 1) {
@@ -199,7 +198,7 @@ class CartSessionService
             return;
         }
 
-        if ($channelSlug === SalesChannel::WHOLESALE && $enforceLotMoq && ! $isQuoted) {
+        if ($channelSlug === SalesChannel::WHOLESALE && $enforceLotMoq && ! $isQuoted && ! $this->isInOffer($product)) {
             $lotTotal = $this->lotQuantity($productId) + $quantity;
             if ($lotTotal < $minQty) {
                 throw new Exception("Wholesale minimum order quantity is {$minQty}. You requested {$lotTotal}.");
@@ -253,10 +252,16 @@ class CartSessionService
                 'rfq_id' => $isQuoted ? $rfqId : null,
                 'seller_id' => $product->seller_id,
                 'seller_name' => $product->seller?->sellerProfile?->store_name ?? $product->seller?->name,
+                'mix_match_offer_id' => null,
+                'mix_match_percent' => null,
             ];
         }
 
         Session::put(self::SESSION_KEY, $items);
+
+        if ($repriceCart) {
+            $this->repriceAllLines();
+        }
     }
 
     /** Take an accepted quotation's line back out of the cart, e.g. when the acceptance lost a race. */
@@ -277,9 +282,9 @@ class CartSessionService
         unset($items[$key]);
         Session::put(self::SESSION_KEY, $items);
 
-        // The remaining lot may drop a tier (or below MOQ — checkout then refuses it).
-        if ($removed && $removed['sales_channel_slug'] === SalesChannel::WHOLESALE) {
-            $this->repriceWholesaleGroup((int) $removed['product_id']);
+        // The remaining lot or offer group may drop a tier (or below MOQ — checkout then refuses it).
+        if ($removed) {
+            $this->repriceAllLines();
         }
     }
 
@@ -310,26 +315,15 @@ class CartSessionService
 
         if ($isWholesale) {
             $lotTotal = $this->lotQuantity((int) $item['product_id']) - (int) $item['quantity'] + $newQuantity;
-            if ($lotTotal < (int) $item['min_quantity']) {
+            if ($lotTotal < (int) $item['min_quantity'] && ! $this->isInOffer(Product::find($item['product_id']))) {
                 throw new Exception("Wholesale minimum order quantity is {$item['min_quantity']} for this product (all variations together). This change would leave {$lotTotal}.");
             }
-
-            $items[$key]['quantity'] = $newQuantity;
-            Session::put(self::SESSION_KEY, $items);
-            $this->repriceWholesaleGroup((int) $item['product_id']);
-
-            return;
         }
 
-        // Dynamically recalculate unit_price to match the updated quantity volume tier
-        $product = Product::with(['prices.salesChannel'])->find($item['product_id']);
-        if ($product) {
-            $item = [...$item, ...($this->linePricing($product, $item, $newQuantity) ?? [])];
-        }
-
-        $item['quantity'] = $newQuantity;
-        $items[$key] = $item;
+        // The pass recalculates unit_price for the new volume tier, lot bracket and offer group
+        $items[$key]['quantity'] = $newQuantity;
         Session::put(self::SESSION_KEY, $items);
+        $this->repriceAllLines();
     }
 
     /**
@@ -355,39 +349,11 @@ class CartSessionService
             return [];
         }
 
-        $pricing = app(FlashSalePricing::class);
-        $pricing->flush();
+        // Campaigns and offers may have changed since the buyer last saw the cart
+        app(FlashSalePricing::class)->flush();
+        app(MixMatchPricing::class)->flush();
 
-        $products = Product::with('prices.salesChannel')
-            ->whereIn('id', collect($before)->pluck('product_id')->unique())
-            ->get()
-            ->keyBy('id');
-        $pricing->primeFor($products);
-
-        $items = $before;
-        $wholesaleProductIds = [];
-        foreach ($items as $key => $item) {
-            if ($item['is_quoted'] ?? false) {
-                continue;
-            }
-
-            if ($item['sales_channel_slug'] === SalesChannel::WHOLESALE) {
-                $wholesaleProductIds[(int) $item['product_id']] = (int) $item['product_id'];
-
-                continue;
-            }
-
-            $product = $products->get($item['product_id']);
-            if ($product) {
-                $items[$key] = [...$item, ...($this->linePricing($product, $item, (int) $item['quantity']) ?? [])];
-            }
-        }
-
-        Session::put(self::SESSION_KEY, $items);
-
-        foreach ($wholesaleProductIds as $productId) {
-            $this->repriceWholesaleGroup($productId);
-        }
+        $this->repriceAllLines();
 
         $changes = [];
         foreach ($this->getItems() as $key => $item) {
@@ -402,12 +368,178 @@ class CartSessionService
     }
 
     /**
-     * Tier price for the line at $quantity, with the live campaign price for retail lines.
+     * Re-price every non-quoted wholesale line of a product on the lot total (all variations together).
+     * Kept for callers of the public API: the whole-cart pass does this, together with the offer groups.
+     */
+    public function repriceWholesaleGroup(int $productId): void
+    {
+        $this->repriceAllLines();
+    }
+
+    /**
+     * Groups of cart lines priced together by a Mix & Match offer (same seller, same channel, same offer),
+     * for the cart summary.
+     *
+     * @return list<array{offer_id: int, name: string, seller_name: string, channel: string, quantity: int, percent: float, next_min_quantity: ?int, next_percent: ?float, units_to_next: ?int, saving: float}>
+     */
+    public function offerGroups(): array
+    {
+        $lines = collect($this->getItems())->filter(fn (array $item): bool => ($item['mix_match_offer_id'] ?? null) !== null);
+        if ($lines->isEmpty()) {
+            return [];
+        }
+
+        $offers = MixMatchOffer::with('tiers')
+            ->whereIn('id', $lines->pluck('mix_match_offer_id')->unique())
+            ->get()
+            ->keyBy('id');
+        $pricing = app(MixMatchPricing::class);
+
+        $groups = [];
+        foreach ($lines->groupBy(fn (array $item): string => $this->offerGroupKey($item, (int) $item['mix_match_offer_id'])) as $groupLines) {
+            $first = $groupLines->first();
+            $offer = $offers->get((int) $first['mix_match_offer_id']);
+            if (! $offer) {
+                continue;
+            }
+
+            $quantity = (int) $groupLines->sum('quantity');
+            $tier = $pricing->tierFor($offer, $quantity);
+            $next = $pricing->nextTierFor($offer, $quantity);
+
+            $groups[] = [
+                'offer_id' => (int) $offer->getKey(),
+                'name' => (string) $offer->name,
+                'seller_name' => (string) ($first['seller_name'] ?? ''),
+                'channel' => (string) $first['sales_channel_slug'],
+                'quantity' => $quantity,
+                'percent' => $tier ? (float) $tier->discount_percent : 0.0,
+                'next_min_quantity' => $next ? (int) $next->min_quantity : null,
+                'next_percent' => $next ? (float) $next->discount_percent : null,
+                'units_to_next' => $next ? (int) $next->min_quantity - $quantity : null,
+                'saving' => round((float) $groupLines
+                    ->filter(fn (array $item): bool => ($item['mix_match_percent'] ?? null) !== null)
+                    ->sum(fn (array $item): float => ((float) $item['original_unit_price'] - (float) $item['unit_price']) * (int) $item['quantity']), 2),
+            ];
+        }
+
+        return $groups;
+    }
+
+    /**
+     * Total Mix & Match saving across all offer groups in the cart.
+     */
+    public function cartSaving(): float
+    {
+        return round(array_sum(array_column($this->offerGroups(), 'saving')), 2);
+    }
+
+    /**
+     * The Mix & Match pricing pass (spec §5.3), run after every cart change and refresh. Every non-quoted line first
+     * gets its price exactly as before offers existed: retail at its own tier and live flash price, wholesale at the
+     * bracket of its own lot (all variations together). Sellable lines are then grouped by (seller, channel, offer);
+     * a reached tier takes its % off each line's bracket price, unless the line's flash price is lower (P2: the line
+     * keeps the flash price and still counts). Quoted RFQ lines are never re-priced, counted or discounted (P4).
+     */
+    private function repriceAllLines(): void
+    {
+        $items = $this->getItems();
+        if ($items === []) {
+            return;
+        }
+
+        $productIds = collect($items)->pluck('product_id')->map(fn (mixed $id): int => (int) $id)->unique()->values();
+        $products = Product::with(['prices.salesChannel', 'seller.sellerProfile'])
+            ->whereIn('id', $productIds)
+            ->get()
+            ->keyBy('id');
+        $buyableIds = $this->buyableProductIds($productIds->all());
+
+        app(FlashSalePricing::class)->primeFor($products);
+        $offers = app(MixMatchPricing::class);
+        $offers->primeFor($products->only($buyableIds));
+
+        $lotTotals = [];
+        foreach ($items as $item) {
+            if ($this->isLotLine($item)) {
+                $lotTotals[(int) $item['product_id']] = ($lotTotals[(int) $item['product_id']] ?? 0) + (int) $item['quantity'];
+            }
+        }
+
+        /** @var array<string, array{offer: MixMatchOffer, quantity: int}> $groups */
+        $groups = [];
+        /** @var array<string, array{group: string, base: float}> $groupedLines */
+        $groupedLines = [];
+
+        foreach ($items as $key => $item) {
+            $items[$key]['mix_match_offer_id'] = null;
+            $items[$key]['mix_match_percent'] = null;
+
+            if ($item['is_quoted'] ?? false) {
+                continue;
+            }
+
+            $productId = (int) $item['product_id'];
+            $isWholesale = $item['sales_channel_slug'] === SalesChannel::WHOLESALE;
+            if ($isWholesale) {
+                $items[$key]['lot_quantity'] = $lotTotals[$productId] ?? 0;
+            }
+
+            $product = $products->get($productId);
+            $basePrice = $product
+                ? $this->bracketPrice($product, $item, $isWholesale ? ($lotTotals[$productId] ?? 0) : (int) $item['quantity'])
+                : null;
+            if ($basePrice === null) {
+                continue;
+            }
+
+            $items[$key] = [...$items[$key], ...$this->applyFlashSale($product, $item['sales_channel_slug'], $basePrice)];
+
+            $offer = in_array($productId, $buyableIds, true) ? $offers->offerFor($product) : null;
+            if ($offer === null) {
+                continue;
+            }
+
+            $groupKey = $this->offerGroupKey($item, (int) $offer->getKey());
+            $groups[$groupKey] ??= ['offer' => $offer, 'quantity' => 0];
+            $groups[$groupKey]['quantity'] += (int) $item['quantity'];
+            $groupedLines[$key] = ['group' => $groupKey, 'base' => $basePrice];
+        }
+
+        foreach ($groupedLines as $key => ['group' => $groupKey, 'base' => $basePrice]) {
+            $offer = $groups[$groupKey]['offer'];
+            $items[$key]['mix_match_offer_id'] = (int) $offer->getKey();
+
+            $tier = $offers->tierFor($offer, $groups[$groupKey]['quantity']);
+            if ($tier === null) {
+                continue;
+            }
+
+            $percent = (float) $tier->discount_percent;
+            $offerPrice = $offers->discountedPrice($basePrice, $percent);
+            if ($items[$key]['flash_sale_product_id'] !== null && (float) $items[$key]['unit_price'] <= $offerPrice) {
+                continue;
+            }
+
+            $items[$key] = [
+                ...$items[$key],
+                'unit_price' => $offerPrice,
+                'original_unit_price' => $basePrice,
+                'flash_sale_product_id' => null,
+                'mix_match_percent' => $percent,
+            ];
+        }
+
+        Session::put(self::SESSION_KEY, $items);
+    }
+
+    /**
+     * The line's tier ("bracket") price before any campaign or offer, at $quantity: the line's own quantity on
+     * retail, the product's lot total on wholesale. Null when the product has no price for the line's channel.
      *
      * @param  array<string, mixed>  $item
-     * @return array{unit_price: float, flash_sale_product_id: ?int, original_unit_price: ?float}|null
      */
-    private function linePricing(Product $product, array $item, int $quantity): ?array
+    private function bracketPrice(Product $product, array $item, int $quantity): ?float
     {
         $channelPrices = $product->prices
             ->filter(fn ($p) => $p->salesChannel?->slug === $item['sales_channel_slug'] && ($p->variation_id === $item['variation_id'] || is_null($p->variation_id)))
@@ -419,44 +551,40 @@ class CartSessionService
 
         $matchedTier = $this->resolveTierRecord($channelPrices, $quantity);
 
-        return $matchedTier
-            ? $this->applyFlashSale($product, $item['sales_channel_slug'], (float) $matchedTier->unit_price)
-            : null;
+        return $matchedTier ? (float) $matchedTier->unit_price : null;
     }
 
     /**
-     * Re-price every non-quoted wholesale line of a product on the lot total (all variations together).
+     * @param  array<string, mixed>  $item
      */
-    public function repriceWholesaleGroup(int $productId): void
+    private function offerGroupKey(array $item, int $offerId): string
     {
-        $items = $this->getItems();
-        $lotTotal = $this->lotQuantity($productId);
-        if ($lotTotal === 0) {
-            return;
-        }
+        return $item['seller_id'].'|'.$item['sales_channel_slug'].'|'.$offerId;
+    }
 
-        $product = Product::with('prices.salesChannel')->find($productId);
-        if (! $product) {
-            return;
-        }
+    /**
+     * Whether a live Mix & Match offer prices the product, so its wholesale MOQ may be met by the group (R3).
+     */
+    private function isInOffer(?Product $product): bool
+    {
+        return $product !== null && app(MixMatchPricing::class)->offerFor($product) !== null;
+    }
 
-        foreach ($items as $key => $item) {
-            if (! $this->isLotLine($item, $productId)) {
-                continue;
-            }
-
-            $channelPrices = $product->prices
-                ->filter(fn ($p) => $p->salesChannel?->slug === SalesChannel::WHOLESALE && ($p->variation_id === $item['variation_id'] || is_null($p->variation_id)))
-                ->sortBy('min_quantity');
-
-            $tier = $channelPrices->isNotEmpty() ? $this->resolveTierRecord($channelPrices, $lotTotal) : null;
-            if ($tier) {
-                $items[$key] = [...$items[$key], ...$this->tierOnlyPrice((float) $tier->unit_price)];
-            }
-            $items[$key]['lot_quantity'] = $lotTotal;
-        }
-
-        Session::put(self::SESSION_KEY, $items);
+    /**
+     * Ids of the given products that can still be bought: sellable and the store not on vacation.
+     *
+     * @param  array<int, int>  $productIds
+     * @return list<int>
+     */
+    private function buyableProductIds(array $productIds): array
+    {
+        return Product::query()
+            ->sellable()
+            ->whereIn('id', $productIds)
+            ->whereHas('seller.sellerProfile', fn ($profile) => $profile->where('is_on_vacation', false))
+            ->pluck('id')
+            ->map(fn (mixed $id): int => (int) $id)
+            ->all();
     }
 
     /**
@@ -468,12 +596,7 @@ class CartSessionService
     public function unavailableItemTitles(): array
     {
         $items = collect($this->getItems());
-        $buyableProductIds = Product::query()
-            ->sellable()
-            ->whereIn('id', $items->pluck('product_id')->unique())
-            ->whereHas('seller.sellerProfile', fn ($profile) => $profile->where('is_on_vacation', false))
-            ->pluck('id')
-            ->all();
+        $buyableProductIds = $this->buyableProductIds($items->pluck('product_id')->map(fn (mixed $id): int => (int) $id)->unique()->all());
 
         return $items
             ->reject(fn (array $item) => in_array((int) $item['product_id'], $buyableProductIds, true))
@@ -484,18 +607,26 @@ class CartSessionService
     }
 
     /**
-     * Wholesale lots whose total quantity is below the product MOQ (quoted RFQ lines excluded).
+     * Wholesale lots whose total quantity is below the product MOQ (quoted RFQ lines excluded). A product in a
+     * Mix & Match offer also meets its MOQ when its offer group (same seller, wholesale, same offer) does (R3).
      *
      * @return list<array{product_id: int, title: string, quantity: int, moq: int}>
      */
     public function wholesaleMoqViolations(): array
     {
         $violations = [];
+        $lotLines = collect($this->getItems())->filter(fn (array $item) => $this->isLotLine($item));
+        $groupQuantities = $lotLines
+            ->filter(fn (array $item): bool => ($item['mix_match_offer_id'] ?? null) !== null)
+            ->groupBy(fn (array $item): string => $this->offerGroupKey($item, (int) $item['mix_match_offer_id']))
+            ->map(fn (Collection $lines): int => (int) $lines->sum('quantity'));
 
-        foreach (collect($this->getItems())->filter(fn (array $item) => $this->isLotLine($item))->groupBy('product_id') as $productId => $lines) {
+        foreach ($lotLines->groupBy('product_id') as $productId => $lines) {
             $quantity = (int) $lines->sum('quantity');
             $moq = (int) $lines->max('min_quantity');
-            if ($quantity < $moq) {
+            $offerId = $lines->first()['mix_match_offer_id'] ?? null;
+            $groupQuantity = $offerId === null ? 0 : (int) $groupQuantities->get($this->offerGroupKey($lines->first(), (int) $offerId), 0);
+            if ($quantity < $moq && $groupQuantity < $moq) {
                 $violations[] = [
                     'product_id' => (int) $productId,
                     'title' => (string) $lines->first()['product_title'],
