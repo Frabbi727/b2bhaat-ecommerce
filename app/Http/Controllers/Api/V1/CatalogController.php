@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\ProductResource;
 use App\Models\Product;
+use App\Services\Promotions\MixMatchPricing;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
@@ -37,6 +38,7 @@ class CatalogController extends Controller
         }
 
         $products = $query->paginate(15);
+        app(MixMatchPricing::class)->primeFor($products->items());
 
         return ProductResource::collection($products);
     }

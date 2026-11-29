@@ -374,6 +374,36 @@
                 @endif
             </div>
 
+            @if ($mixMatchOffer)
+            <!-- Mix & Match offer: tiers over the store's eligible products together -->
+            <div class="p-4 rounded-2xl bg-indigo-50/60 border border-indigo-100 space-y-3">
+                <div class="flex flex-wrap items-center gap-2">
+                    <span class="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold">Mix &amp; Match</span>
+                    <span class="text-xs font-bold text-slate-900">{{ $mixMatchOffer->name }}</span>
+                </div>
+                <table class="w-full text-left text-xs bg-white rounded-xl border border-indigo-100 overflow-hidden">
+                    <thead class="bg-indigo-50 text-slate-600 font-semibold">
+                        <tr>
+                            <th class="px-3 py-2">Quantity</th>
+                            <th class="px-3 py-2 text-right">Discount</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-indigo-50">
+                        @foreach ($mixMatchOffer->tiers as $offerTier)
+                            <tr>
+                                <td class="px-3 py-2 font-semibold text-slate-800 tabular-nums">{{ $offerTier->min_quantity }}+</td>
+                                <td class="px-3 py-2 text-right font-black text-indigo-900 tabular-nums">{{ \App\Services\Promotions\MixMatchPricing::formatPercent($offerTier->discount_percent) }}% OFF</td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+                <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
+                    <p class="text-slate-600">Mix any eligible products from this store to reach a tier.</p>
+                    <a href="{{ route('catalog.index', ['offer' => $mixMatchOffer->id]) }}" class="font-bold text-indigo-600 hover:text-indigo-800 hover:underline">See eligible products &rarr;</a>
+                </div>
+            </div>
+            @endif
+
             @if ($canSeeWholesalePrices)
             <!-- B2B Wholesale Bulk Matrix Accordion / Action -->
             <div class="pt-4 border-t border-slate-200 space-y-4">
@@ -416,7 +446,11 @@
                 @if ($wholesaleMinimum)
                     <div class="flex items-start gap-2 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
                         <svg class="w-4 h-4 mt-px shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                        <p><strong>Minimum order: {{ $wholesaleMinimum }} {{ $product->unit?->symbol }}</strong>, all options together. Mix colours and sizes as you like.</p>
+                        @if ($mixMatchOffer)
+                            <p><strong>Min. {{ $wholesaleMinimum }} — or mix with eligible products</strong></p>
+                        @else
+                            <p><strong>Minimum order: {{ $wholesaleMinimum }} {{ $product->unit?->symbol }}</strong>, all options together. Mix colours and sizes as you like.</p>
+                        @endif
                     </div>
                 @endif
 

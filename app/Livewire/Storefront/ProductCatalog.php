@@ -8,6 +8,7 @@ use App\Models\Banner;
 use App\Models\Brand;
 use App\Models\Category;
 use App\Models\FlashSale;
+use App\Models\MixMatchOffer;
 use App\Models\Product;
 use App\Models\ProductPrice;
 use App\Models\SalesChannel;
@@ -15,8 +16,10 @@ use App\Models\SellerProfile;
 use App\Models\Wishlist;
 use App\Services\Cart\CartSessionService;
 use App\Services\Promotions\FlashSalePricing;
+use App\Services\Promotions\MixMatchPricing;
 use Exception;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Url;
@@ -57,6 +60,10 @@ class ProductCatalog extends Component
 
     #[Url(as: 'verified_only')]
     public bool $verifiedSupplierOnly = false;
+
+    /** Mix & Match offer whose eligible products to list; ignored unless the offer is live. */
+    #[Url(as: 'offer')]
+    public ?int $offerId = null;
 
     public string $feedbackMessage = '';
 
@@ -264,6 +271,11 @@ class ProductCatalog extends Component
         $this->resetPage();
     }
 
+    public function updatedOfferId(): void
+    {
+        $this->resetPage();
+    }
+
     public function resetFilters(): void
     {
         $this->search = '';
@@ -276,6 +288,7 @@ class ProductCatalog extends Component
         $this->onlyFlashSale = false;
         $this->inStockOnly = false;
         $this->verifiedSupplierOnly = false;
+        $this->offerId = null;
         $this->resetPage();
     }
 
@@ -454,6 +467,13 @@ class ProductCatalog extends Component
             $query->where('brand_id', $this->selectedBrandId);
         }
 
+        $selectedOffer = $this->offerId
+            ? MixMatchOffer::query()->live()->find($this->offerId)
+            : null;
+        if ($selectedOffer) {
+            $query->whereIn('products.id', $selectedOffer->eligibleProductQuery()->select('products.id'));
+        }
+
         if ($this->onlyFlashSale) {
             $query->flashSale();
         }
@@ -514,6 +534,7 @@ class ProductCatalog extends Component
         $products = $query->paginate(12);
 
         app(FlashSalePricing::class)->primeFor([...$flashSaleProducts, ...$featuredProducts, ...$products->items()]);
+        app(MixMatchPricing::class)->primeFor([...$flashSaleProducts, ...$featuredProducts, ...$products->items()]);
 
         // Determine if customer is filtering/searching or viewing standard homepage
         $isFiltering = ! empty($this->search)
@@ -524,7 +545,8 @@ class ProductCatalog extends Component
             || ! is_null($this->maxPrice)
             || $this->onlyFlashSale
             || $this->inStockOnly
-            || $this->verifiedSupplierOnly;
+            || $this->verifiedSupplierOnly
+            || $selectedOffer !== null;
 
         return view('livewire.storefront.product-catalog', [
             'products' => $products,
@@ -543,7 +565,35 @@ class ProductCatalog extends Component
             'featuredProducts' => $featuredProducts,
             'userWishlistIds' => $userWishlistIds,
             'isFiltering' => $isFiltering,
+            'selectedOffer' => $selectedOffer,
+            'categoryOffers' => $this->categoryOffers(),
         ]);
+    }
+
+    /**
+     * Live category offers for the chosen category (or its sub-categories), one per banner line, at most three.
+     *
+     * @return Collection<int, MixMatchOffer>
+     */
+    private function categoryOffers(): Collection
+    {
+        if (! $this->selectedCategoryId) {
+            return new Collection;
+        }
+
+        return MixMatchOffer::query()
+            ->live()
+            ->where('scope', MixMatchOffer::SCOPE_CATEGORY)
+            ->where(function (Builder $category): void {
+                $category->where('category_id', $this->selectedCategoryId)
+                    ->orWhereHas('category', fn (Builder $parent): Builder => $parent->where('parent_id', $this->selectedCategoryId));
+            })
+            ->whereHas('tiers')
+            ->with(['seller.sellerProfile', 'category', 'tiers'])
+            ->orderBy('reviewed_at')
+            ->orderBy('id')
+            ->take(3)
+            ->get();
     }
 
     /**

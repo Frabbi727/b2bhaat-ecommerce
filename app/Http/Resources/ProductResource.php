@@ -2,9 +2,11 @@
 
 namespace App\Http\Resources;
 
+use App\Models\MixMatchOfferTier;
 use App\Models\Product;
 use App\Models\ProductPrice;
 use App\Models\SalesChannel;
+use App\Services\Promotions\MixMatchPricing;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -67,6 +69,7 @@ class ProductResource extends JsonResource
             'full_description' => $this->full_description,
             'pricing' => $pricing,
             'wholesale_teaser' => $wholesaleTeaser,
+            'mix_match_offer' => $this->mixMatchOffer(),
             'images' => $this->images->map(fn ($img) => [
                 'url' => $img->public_url,
                 'is_primary' => $img->is_primary,
@@ -78,6 +81,28 @@ class ProductResource extends JsonResource
                 'in_stock' => $variation->stock_quantity > 0,
                 'attributes' => $variation->attributeValues->pluck('value', 'attribute.name'),
             ]),
+        ];
+    }
+
+    /**
+     * The live Mix & Match offer pricing this product, with its tiers lowest first.
+     *
+     * @return array{id: int, name: string, tiers: list<array{min_quantity: int, discount_percent: float}>}|null
+     */
+    private function mixMatchOffer(): ?array
+    {
+        $offer = app(MixMatchPricing::class)->offerFor($this->resource);
+        if ($offer === null) {
+            return null;
+        }
+
+        return [
+            'id' => (int) $offer->id,
+            'name' => (string) $offer->name,
+            'tiers' => $offer->tiers->map(fn (MixMatchOfferTier $tier): array => [
+                'min_quantity' => (int) $tier->min_quantity,
+                'discount_percent' => (float) $tier->discount_percent,
+            ])->values()->all(),
         ];
     }
 }

@@ -11,6 +11,7 @@ use App\Models\SalesChannel;
 use App\Models\Wishlist;
 use App\Services\Cart\CartSessionService;
 use App\Services\Promotions\FlashSalePricing;
+use App\Services\Promotions\MixMatchPricing;
 use App\Services\Rfq\RfqNotificationService;
 use Exception;
 use Illuminate\Database\Eloquent\Builder;
@@ -620,6 +621,8 @@ class ProductDetail extends Component
             : collect();
 
         app(FlashSalePricing::class)->primeFor([$this->product, ...$relatedProducts, ...$frequentlyBoughtTogether, ...$recentlyViewed]);
+        $mixMatchPricing = app(MixMatchPricing::class);
+        $mixMatchPricing->primeFor([$this->product, ...$relatedProducts]);
 
         return view('livewire.storefront.product-detail', [
             'isWholesaleUser' => $isWholesaleUser,
@@ -629,6 +632,7 @@ class ProductDetail extends Component
             'wholesalePrice' => $wholesalePrice,
             'wholesaleTiers' => $wholesaleTiers,
             'wholesaleMinimum' => $wholesaleMinimum,
+            'mixMatchOffer' => $mixMatchPricing->offerFor($this->product),
             'totalReviews' => $totalReviews,
             'averageRating' => $averageRating,
             'ratingDistribution' => $ratingDistribution,

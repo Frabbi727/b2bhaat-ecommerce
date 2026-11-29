@@ -128,7 +128,15 @@ class MixMatchPricing
 
         $max = (float) $offer->tiers->max('discount_percent');
 
-        return 'Mix & Match · up to '.rtrim(rtrim(number_format($max, 2, '.', ''), '0'), '.').'% off';
+        return 'Mix & Match · up to '.self::formatPercent($max).'% off';
+    }
+
+    /**
+     * A tier percentage for buyer copy without trailing zeros: 10.00 → "10", 12.50 → "12.5".
+     */
+    public static function formatPercent(float|string $percent): string
+    {
+        return rtrim(rtrim(number_format((float) $percent, 2, '.', ''), '0'), '.');
     }
 
     /**
