@@ -371,7 +371,7 @@ class OrderTracking extends Component
         $refund = 0.0;
         foreach ($subOrder->items as $item) {
             $goods = round((float) $item->unit_price * ($quantities[$item->id] ?? 0), 2);
-            $refund += $goods - ($subtotal > 0 ? round($discount * $goods / $subtotal, 2) : 0.0);
+            $refund += $goods - PartialReturnService::couponShare($goods, $subtotal, $discount);
         }
 
         $adjustment = $partialReturns->previewOfferAdjustment($subOrder, $quantities);

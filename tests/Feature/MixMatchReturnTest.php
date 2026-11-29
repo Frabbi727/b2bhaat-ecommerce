@@ -70,14 +70,14 @@ class MixMatchReturnTest extends TestCase
     }
 
     /**
-     * A delivered, prepaid parcel (no coupon, no delivery fee) with commission at 10% on every line.
+     * A delivered, prepaid parcel (no delivery fee, optional coupon) with commission at 10% on every line.
      *
      * @param  list<array{quantity: int, paid: float, original: float, percent: float|null}>  $lines
      * @return array{0: SubOrder, 1: list<OrderItem>}
      */
-    private function deliveredParcel(MixMatchOffer $offer, array $lines): array
+    private function deliveredParcel(MixMatchOffer $offer, array $lines, float $coupon = 0.0): array
     {
-        $subtotal = array_sum(array_map(fn (array $line): float => $line['paid'] * $line['quantity'], $lines));
+        $subtotal = round(array_sum(array_map(fn (array $line): float => $line['paid'] * $line['quantity'], $lines)), 2);
         $number = 'ORD-MM-'.uniqid();
         $order = Order::create([
             'order_number' => $number,
@@ -87,8 +87,9 @@ class MixMatchReturnTest extends TestCase
             'payment_method_id' => PaymentMethod::where('slug', 'bkash')->value('id'),
             'shipping_address' => ['city' => 'Dhaka', 'recipient_phone' => '8801711000000'],
             'shipping_amount' => 0,
-            'discount_amount' => 0,
-            'total_amount' => $subtotal,
+            'discount_amount' => $coupon,
+            'coupon_code' => $coupon > 0 ? 'SAVE' : null,
+            'total_amount' => round($subtotal - $coupon, 2),
         ]);
 
         $subOrder = SubOrder::create([
@@ -110,8 +111,8 @@ class MixMatchReturnTest extends TestCase
         foreach (array_values($lines) as $index => $line) {
             $items[] = OrderItem::create([
                 'sub_order_id' => $subOrder->id,
-                'product_id' => $variations[$index]->product_id,
-                'variation_id' => $variations[$index]->id,
+                'product_id' => $variations[$index % $variations->count()]->product_id,
+                'variation_id' => $variations[$index % $variations->count()]->id,
                 'sales_channel_id' => SalesChannel::where('slug', 'retail')->value('id'),
                 'unit_price' => $line['paid'],
                 'original_unit_price' => $line['original'],
@@ -275,6 +276,32 @@ class MixMatchReturnTest extends TestCase
         $this->assertEqualsWithDelta(45.00, (float) $lines[$offerLine->id]->offer_adjustment, 0.001);
         $this->assertEqualsWithDelta(45.00, (float) $lines[$offerLine->id]->refund_amount, 0.001);
         $this->assertEqualsWithDelta(445.00, $this->refundFor($request), 0.001);
+    }
+
+    /**
+     * Review fix: proportional rounding must never push a line's adjustment past its own refund (goods − coupon
+     * share). Spread by goods, the last line would take ৳5.60 against a ৳5.59 refund.
+     */
+    public function test_no_line_refund_goes_below_zero_when_adjustment_is_just_under_the_refund(): void
+    {
+        $offer = $this->offer([[4, 10]]);
+        [$parcel, [$a, $b, $c]] = $this->deliveredParcel($offer, [
+            ['quantity' => 1, 'paid' => 52.79, 'original' => 58.66, 'percent' => 10.00],
+            ['quantity' => 1, 'paid' => 90.07, 'original' => 100.08, 'percent' => 10.00],
+            ['quantity' => 1, 'paid' => 5.77, 'original' => 6.41, 'percent' => 10.00],
+            ['quantity' => 1, 'paid' => 1296.72, 'original' => 1440.80, 'percent' => 10.00],
+        ], coupon: 43.99);
+
+        // The kept unit falls below 4 → 0%: loses ৳144.08 against ৳144.10 the three lines would refund
+        $request = $this->returnItems($parcel, [$a->id => 1, $b->id => 1, $c->id => 1]);
+
+        $lines = $request->items()->get();
+        $this->assertEqualsWithDelta(144.08, (float) $lines->sum('offer_adjustment'), 0.001);
+        $this->assertEqualsWithDelta(0.02, $this->refundFor($request), 0.001);
+        foreach ($lines as $line) {
+            $this->assertGreaterThanOrEqual(0.0, (float) $line->refund_amount, "Line {$line->order_item_id} refund");
+        }
+        $this->assertBooksBalance();
     }
 
     public function test_return_uses_order_snapshot_after_offer_changes(): void

@@ -96,6 +96,17 @@ class PartialReturnService
     }
 
     /**
+     * A returned line's share of the parcel's coupon: the coupon in proportion to the goods it paid for. The single
+     * formula used by settlement, the Mix & Match cap and the buyer's refund preview.
+     */
+    public static function couponShare(float $paidGoods, float $subtotal, float $discount): float
+    {
+        $share = $subtotal > 0 ? $paidGoods / $subtotal : 0.0;
+
+        return round($discount * $share, 2);
+    }
+
+    /**
      * R4: how much of the refund the buyer would give up because the Mix & Match units they keep drop to a lower
      * tier, for the return form before they submit.
      *
@@ -233,16 +244,17 @@ class PartialReturnService
             $paid = round((float) $line->orderItem->unit_price * (int) $line->quantity, 2);
             $offerAdjustment = round($offerAdjustments[(int) $line->order_item_id] ?? 0.0, 2);
             $goods = round($paid - $offerAdjustment, 2);
+            $share = $subtotal > 0 ? $goods / $subtotal : 0.0;
 
             // WA-MNY-02: the line's own commission rate; lines from before rates were stored fall back to the average
             $rate = $line->orderItem->commission_rate;
-            $lineCommission = $rate !== null ? $goods * (float) $rate / 100 : ($subtotal > 0 ? $commission * $goods / $subtotal : 0.0);
+            $lineCommission = $rate !== null ? $goods * (float) $rate / 100 : $commission * $share;
 
             return [
                 'line' => $line,
                 'goods' => $goods,
                 'commission' => round(min($lineCommission, $commission), 2),
-                'discount' => round($subtotal > 0 ? $discount * $paid / $subtotal : 0.0, 2),
+                'discount' => self::couponShare($paid, $subtotal, $discount),
                 'offer_adjustment' => $offerAdjustment,
             ];
         })->values()->all();

@@ -107,7 +107,7 @@ class MixMatchReturnAdjuster
             ->sum(fn (ReturnRequestItem $line): float => (float) $line->offer_adjustment);
 
         $goods = $returningLines->mapWithKeys(fn (OrderItem $item): array => [$item->id => round((float) $item->unit_price * $returning[$item->id], 2)]);
-        $lineCaps = $goods->map(fn (float $lineGoods): float => round($lineGoods - ($subtotal > 0 ? round($discount * $lineGoods / $subtotal, 2) : 0.0), 2));
+        $lineCaps = $goods->map(fn (float $lineGoods): float => round($lineGoods - PartialReturnService::couponShare($lineGoods, $subtotal, $discount), 2));
         $cap = round((float) $lineCaps->sum(), 2);
 
         $adjustment = round($required - $previous, 2);
@@ -122,12 +122,26 @@ class MixMatchReturnAdjuster
 
         // Spread in proportion to the goods coming back; the last line takes the rounding remainder
         $totalGoods = (float) $goods->sum();
+        // and no line ever gives up more than its own refund (goods − coupon share), so no line refund goes below ৳0
         $spread = [];
         $lastId = $returningLines->last()->id;
         foreach ($goods as $itemId => $lineGoods) {
-            $spread[$itemId] = $itemId === $lastId
+            $proposed = $itemId === $lastId
                 ? round($adjustment - array_sum($spread), 2)
                 : ($totalGoods > 0 ? round($adjustment * $lineGoods / $totalGoods, 2) : 0.0);
+            $spread[$itemId] = min($proposed, $lineCaps[$itemId]);
+        }
+
+        // A paisa clamped off one line goes to a line that still has room; the request total stays exactly $adjustment
+        $leftover = round($adjustment - array_sum($spread), 2);
+        foreach ($spread as $itemId => $lineAdjustment) {
+            if ($leftover <= 0) {
+                break;
+            }
+
+            $take = min($leftover, round($lineCaps[$itemId] - $lineAdjustment, 2));
+            $spread[$itemId] = round($lineAdjustment + $take, 2);
+            $leftover = round($leftover - $take, 2);
         }
 
         return $spread;
