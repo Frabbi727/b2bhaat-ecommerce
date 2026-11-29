@@ -10,6 +10,7 @@ use App\Services\Orders\PartialReturnService;
 use App\Services\Settings\StoreConfigurationService;
 use Exception;
 use Illuminate\Support\Facades\RateLimiter;
+use InvalidArgumentException;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
@@ -340,6 +341,44 @@ class OrderTracking extends Component
         return $items;
     }
 
+    /**
+     * R4: what a refund of the chosen items would lose because the Mix & Match units kept drop to a lower tier, and
+     * the refund left after it. Null when nothing valid is chosen or the buyer asks for a replacement.
+     *
+     * @return array{adjustment: float, refund: float}|null
+     */
+    public function returnRefundPreview(): ?array
+    {
+        if ($this->order === null || $this->selectedSubOrderId === null || $this->returnRequestedAction !== 'refund') {
+            return null;
+        }
+
+        $subOrder = SubOrder::with('items')->where('parent_order_id', $this->order->id)->find($this->selectedSubOrderId);
+        if (! $subOrder) {
+            return null;
+        }
+
+        $partialReturns = app(PartialReturnService::class);
+
+        try {
+            $quantities = $partialReturns->validatedQuantities($subOrder, $this->returnQuantities);
+        } catch (InvalidArgumentException) {
+            return null;
+        }
+
+        $subtotal = (float) $subOrder->subtotal;
+        $discount = $subOrder->allocatedDiscount();
+        $refund = 0.0;
+        foreach ($subOrder->items as $item) {
+            $goods = round((float) $item->unit_price * ($quantities[$item->id] ?? 0), 2);
+            $refund += $goods - ($subtotal > 0 ? round($discount * $goods / $subtotal, 2) : 0.0);
+        }
+
+        $adjustment = $partialReturns->previewOfferAdjustment($subOrder, $quantities);
+
+        return ['adjustment' => $adjustment, 'refund' => round($refund - $adjustment, 2)];
+    }
+
     public function submitReturnRequest(OrderDisputeService $disputeService): void
     {
         $this->validate([
@@ -395,6 +434,7 @@ class OrderTracking extends Component
             'order' => $this->order,
             'returnWindowHours' => app(StoreConfigurationService::class)->getEscrowHoldingPeriodHours(),
             'returnableItems' => $this->showReturnModal ? $this->returnableItems() : [],
+            'returnRefundPreview' => $this->showReturnModal ? $this->returnRefundPreview() : null,
         ]);
     }
 }

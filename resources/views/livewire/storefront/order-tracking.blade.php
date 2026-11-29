@@ -388,13 +388,21 @@
                                             min="0"
                                             max="{{ $line['remaining'] }}"
                                             inputmode="numeric"
-                                            wire:model="returnQuantities.{{ $itemId }}"
+                                            wire:model.live.debounce.400ms="returnQuantities.{{ $itemId }}"
                                             class="w-20 py-2 px-2 border border-slate-300 rounded-lg text-right focus:ring-2 focus:ring-indigo-500"
                                         />
                                     </li>
                                 @endforeach
                             </ul>
                             @error('returnQuantities.*') <span class="text-rose-500 text-[11px]">{{ $message }}</span> @enderror
+                            @if ($returnRefundPreview !== null && $returnRefundPreview['adjustment'] > 0)
+                                <div class="mt-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-900 space-y-0.5">
+                                    <p class="font-semibold">Bulk discount adjusted: −৳{{ number_format($returnRefundPreview['adjustment'], 2) }}</p>
+                                    @if ($returnRefundPreview['refund'] <= 0)
+                                        <p>Refund ৳0 — your bulk discount changed</p>
+                                    @endif
+                                </div>
+                            @endif
                         </fieldset>
                     @endif
 

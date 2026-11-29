@@ -1,0 +1,135 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\Orders;
+
+use App\Models\MixMatchOffer;
+use App\Models\OrderItem;
+use App\Models\ReturnRequestItem;
+use App\Models\SubOrder;
+use App\Services\Promotions\MixMatchPricing;
+use Illuminate\Support\Collection;
+
+/**
+ * R4 / spec §7 (owner option A): when part of a Mix & Match parcel comes back, the offer tier is worked out again on
+ * the units the buyer keeps, and the discount those kept units lose is taken out of the refund, never below ৳0.
+ *
+ * Each return stores what it took per line (`return_request_items.offer_adjustment`), so a later return deducts only
+ * the difference (or gives some back). The return that completes the parcel takes no adjustment: the
+ * "last return takes whatever is left" step in PartialReturnService already gives earlier deductions back.
+ *
+ * The order snapshot decides which lines belong to an offer and what they paid. The re-tier lookup uses the offer's
+ * current tiers (soft-deleted offers included), since the snapshot keeps only the percentage applied.
+ */
+class MixMatchReturnAdjuster
+{
+    public function __construct(
+        protected PartialReturnService $partialReturnService,
+        protected MixMatchPricing $pricing,
+    ) {}
+
+    /**
+     * What this return's lines give up because the kept units dropped to a lower tier. Positive = kept back from the
+     * refund, negative = an earlier deduction given back. Reads only; writes nothing.
+     *
+     * @param  array<int|string, int|string|null>  $returningQuantities  order item id => units coming back
+     * @return array<int, float> order item id => adjustment
+     */
+    public function adjustments(SubOrder $subOrder, array $returningQuantities, ?int $exceptRequestId = null): array
+    {
+        $returning = [];
+        foreach ($returningQuantities as $itemId => $quantity) {
+            if ((int) $quantity > 0) {
+                $returning[(int) $itemId] = (int) $quantity;
+            }
+        }
+
+        $remaining = $this->partialReturnService->remainingQuantities($subOrder, $exceptRequestId);
+        $kept = [];
+        foreach ($remaining as $itemId => $units) {
+            $kept[$itemId] = max(0, $units - ($returning[$itemId] ?? 0));
+        }
+
+        if ($returning === [] || array_sum($kept) === 0) {
+            return [];
+        }
+
+        $groups = $subOrder->items()->whereNotNull('mix_match_offer_id')->orderBy('id')->get()->groupBy('mix_match_offer_id');
+        if ($groups->isEmpty()) {
+            return [];
+        }
+
+        $earlierLines = $this->partialReturnService->approvedReturnLines($subOrder, $exceptRequestId);
+        $subtotal = (float) $subOrder->subtotal;
+        $discount = $subOrder->allocatedDiscount();
+        $adjustments = [];
+
+        foreach ($groups as $offerId => $items) {
+            $offer = MixMatchOffer::withTrashed()->with('tiers')->find($offerId);
+            if (! $offer instanceof MixMatchOffer) {
+                continue;
+            }
+
+            $adjustments += $this->groupAdjustments($offer, $items, $kept, $returning, $earlierLines, $subtotal, $discount);
+        }
+
+        return $adjustments;
+    }
+
+    /**
+     * @param  Collection<int, OrderItem>  $items  the offer group's lines in this parcel
+     * @param  array<int, int>  $kept  order item id => units the buyer keeps after this return
+     * @param  array<int, int>  $returning  order item id => units coming back now
+     * @param  Collection<int, ReturnRequestItem>  $earlierLines  lines of earlier approved refund returns
+     * @return array<int, float>
+     */
+    private function groupAdjustments(MixMatchOffer $offer, Collection $items, array $kept, array $returning, Collection $earlierLines, float $subtotal, float $discount): array
+    {
+        $discounted = $items->filter(fn (OrderItem $item): bool => $item->mix_match_percent !== null);
+        $returningLines = $discounted->filter(fn (OrderItem $item): bool => ($returning[$item->id] ?? 0) > 0)->values();
+        if ($returningLines->isEmpty()) {
+            return [];
+        }
+
+        $oldPercent = (float) $discounted->max(fn (OrderItem $item): float => (float) $item->mix_match_percent);
+        $keptUnits = (int) $items->sum(fn (OrderItem $item): int => $kept[$item->id] ?? 0);
+        $newPercent = min($oldPercent, (float) ($this->pricing->tierFor($offer, $keptUnits)?->discount_percent ?? 0));
+
+        $required = 0.0;
+        foreach ($discounted as $item) {
+            $required += ($kept[$item->id] ?? 0) * round((float) $item->original_unit_price * ($oldPercent - $newPercent) / 100, 2);
+        }
+
+        $groupItemIds = $items->pluck('id')->all();
+        $previous = (float) $earlierLines
+            ->filter(fn (ReturnRequestItem $line): bool => in_array((int) $line->order_item_id, $groupItemIds, true))
+            ->sum(fn (ReturnRequestItem $line): float => (float) $line->offer_adjustment);
+
+        $goods = $returningLines->mapWithKeys(fn (OrderItem $item): array => [$item->id => round((float) $item->unit_price * $returning[$item->id], 2)]);
+        $lineCaps = $goods->map(fn (float $lineGoods): float => round($lineGoods - ($subtotal > 0 ? round($discount * $lineGoods / $subtotal, 2) : 0.0), 2));
+        $cap = round((float) $lineCaps->sum(), 2);
+
+        $adjustment = round($required - $previous, 2);
+        if ($adjustment >= $cap) {
+            // Refund floored at ৳0 (option A): every returned line gives up exactly what it would have refunded
+            return $lineCaps->all();
+        }
+
+        if ($adjustment == 0.0) {
+            return [];
+        }
+
+        // Spread in proportion to the goods coming back; the last line takes the rounding remainder
+        $totalGoods = (float) $goods->sum();
+        $spread = [];
+        $lastId = $returningLines->last()->id;
+        foreach ($goods as $itemId => $lineGoods) {
+            $spread[$itemId] = $itemId === $lastId
+                ? round($adjustment - array_sum($spread), 2)
+                : ($totalGoods > 0 ? round($adjustment * $lineGoods / $totalGoods, 2) : 0.0);
+        }
+
+        return $spread;
+    }
+}

@@ -96,6 +96,17 @@ class PartialReturnService
     }
 
     /**
+     * R4: how much of the refund the buyer would give up because the Mix & Match units they keep drop to a lower
+     * tier, for the return form before they submit.
+     *
+     * @param  array<int|string, int|string|null>  $quantities  order item id => units coming back
+     */
+    public function previewOfferAdjustment(SubOrder $subOrder, array $quantities): float
+    {
+        return round(array_sum(app(MixMatchReturnAdjuster::class)->adjustments($subOrder, $quantities)), 2);
+    }
+
+    /**
      * True when this approved refund must be settled item by item: it covers only part of the parcel, or earlier
      * returns already took some items back. A return of everything at once keeps the whole-parcel path.
      */
@@ -211,15 +222,29 @@ class PartialReturnService
         $commission = (float) $subOrder->commission_amount;
         $discount = $subOrder->allocatedDiscount();
 
-        $priced = $lines->map(function (ReturnRequestItem $line) use ($subtotal, $commission, $discount): array {
-            $goods = round((float) $line->orderItem->unit_price * (int) $line->quantity, 2);
-            $share = $subtotal > 0 ? $goods / $subtotal : 0.0;
+        // R4: discount the kept units lost when the Mix & Match tier dropped comes out of these lines' goods
+        $offerAdjustments = $completes ? [] : app(MixMatchReturnAdjuster::class)->adjustments(
+            $subOrder,
+            $lines->mapWithKeys(fn (ReturnRequestItem $line): array => [(int) $line->order_item_id => (int) $line->quantity])->all(),
+            $returnRequest->id,
+        );
+
+        $priced = $lines->map(function (ReturnRequestItem $line) use ($subtotal, $commission, $discount, $offerAdjustments): array {
+            $paid = round((float) $line->orderItem->unit_price * (int) $line->quantity, 2);
+            $offerAdjustment = round($offerAdjustments[(int) $line->order_item_id] ?? 0.0, 2);
+            $goods = round($paid - $offerAdjustment, 2);
 
             // WA-MNY-02: the line's own commission rate; lines from before rates were stored fall back to the average
             $rate = $line->orderItem->commission_rate;
-            $lineCommission = $rate !== null ? $goods * (float) $rate / 100 : $commission * $share;
+            $lineCommission = $rate !== null ? $goods * (float) $rate / 100 : ($subtotal > 0 ? $commission * $goods / $subtotal : 0.0);
 
-            return ['line' => $line, 'goods' => $goods, 'commission' => round(min($lineCommission, $commission), 2), 'discount' => round($discount * $share, 2)];
+            return [
+                'line' => $line,
+                'goods' => $goods,
+                'commission' => round(min($lineCommission, $commission), 2),
+                'discount' => round($subtotal > 0 ? $discount * $paid / $subtotal : 0.0, 2),
+                'offer_adjustment' => $offerAdjustment,
+            ];
         })->values()->all();
 
         if ($completes && $priced !== []) {
@@ -247,6 +272,7 @@ class PartialReturnService
                 'commission_amount' => $row['commission'],
                 'seller_amount' => $seller,
                 'discount_share' => $row['discount'],
+                'offer_adjustment' => $row['offer_adjustment'],
             ]);
 
             $totals['seller'] += $seller;
@@ -297,9 +323,11 @@ class PartialReturnService
     }
 
     /**
+     * Lines of the approved refund returns of this parcel.
+     *
      * @return Collection<int, ReturnRequestItem>
      */
-    private function approvedReturnLines(SubOrder $subOrder, ?int $exceptRequestId = null): Collection
+    public function approvedReturnLines(SubOrder $subOrder, ?int $exceptRequestId = null): Collection
     {
         return ReturnRequestItem::query()
             ->whereHas('returnRequest', fn ($query) => $query
