@@ -92,6 +92,10 @@ class MixMatchOfferModelTest extends TestCase
         $this->assertSame([$live->id], MixMatchOffer::query()->live()->pluck('id')->all());
         $this->assertTrue($live->isLive());
         $this->assertSame(10.0, $live->maxPercent());
+
+        $unordered = MixMatchOffer::factory()->approved()->withTiers([[10, 15], [2, 5], [5, 8]])->create($base);
+        $this->assertSame(15.0, $unordered->maxPercent());
+        $this->assertSame([2, 5, 10], $unordered->tiers->pluck('min_quantity')->all());
     }
 
     public function test_category_scope_eligible_products_exclude_rules_and_other_sellers(): void

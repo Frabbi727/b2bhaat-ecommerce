@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Models\Traits\Auditable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -15,6 +16,10 @@ class MixMatchOfferProduct extends Model
     public const MODE_INCLUDE = 'include';
 
     public const MODE_EXCLUDE = 'exclude';
+
+    use Auditable;
+
+    protected string $auditModule = 'promotions';
 
     protected $fillable = ['offer_id', 'product_id', 'mode'];
 

@@ -137,6 +137,6 @@ class MixMatchOffer extends Model
 
     public function maxPercent(): float
     {
-        return (float) $this->tiers()->max('discount_percent');
+        return (float) $this->tiers()->reorder()->max('discount_percent');
     }
 }
