@@ -6,10 +6,11 @@ namespace App\Services\Promotions;
 
 use App\Models\FlashSaleProduct;
 use App\Models\MixMatchOffer;
+use App\Models\ReturnRequest;
 use Illuminate\Support\Facades\DB;
 
 /**
- * What a Mix & Match offer has sold so far. Parcels that were cancelled are left out, the same way flash sale
+ * What a Mix & Match offer has sold so far. Returned units are those on approved refund returns, as PartialReturnService counts them. Parcels that were cancelled are left out, the same way flash sale
  * units are counted.
  */
 class MixMatchPerformance
@@ -34,6 +35,9 @@ class MixMatchPerformance
 
         $returnedUnits = (clone $lines)
             ->join('return_request_items', 'return_request_items.order_item_id', '=', 'order_items.id')
+            ->join('return_requests', 'return_requests.id', '=', 'return_request_items.return_request_id')
+            ->where('return_requests.status', ReturnRequest::STATUS_APPROVED)
+            ->where('return_requests.requested_action', 'refund')
             ->sum('return_request_items.quantity');
 
         return [

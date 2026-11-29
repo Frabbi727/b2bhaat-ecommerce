@@ -221,21 +221,24 @@ class SellerMixMatchOffersTest extends TestCase
         $offer = MixMatchOffer::factory()->approved()->withTiers([[5, 10]])->create(['seller_id' => $this->seller->id, 'category_id' => $this->category->id]);
         $kept = $this->makeOrderItem($offer, $product, 'delivered', 5);
         $this->makeOrderItem($offer, $product, 'cancelled', 50);
-        $returnRequestId = DB::table('return_requests')->insertGetId([
-            'sub_order_id' => $kept->sub_order_id,
-            'customer_id' => $kept->subOrder->order->customer_id,
-            'reason' => 'damaged',
-            'description' => 'Torn',
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
-        DB::table('return_request_items')->insert([
-            'return_request_id' => $returnRequestId,
-            'order_item_id' => $kept->id,
-            'quantity' => 2,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+        foreach ([['approved', 2], ['rejected', 1], ['pending', 1]] as [$status, $quantity]) {
+            $returnRequestId = DB::table('return_requests')->insertGetId([
+                'sub_order_id' => $kept->sub_order_id,
+                'customer_id' => $kept->subOrder->order->customer_id,
+                'reason' => 'damaged',
+                'description' => 'Torn',
+                'status' => $status,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            DB::table('return_request_items')->insert([
+                'return_request_id' => $returnRequestId,
+                'order_item_id' => $kept->id,
+                'quantity' => $quantity,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
 
         $this->assertSame(
             ['orders' => 1, 'units' => 5, 'discount' => 50.0, 'net_sales' => 450.0, 'returned_units' => 2],
