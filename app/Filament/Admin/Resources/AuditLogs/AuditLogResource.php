@@ -175,6 +175,7 @@ class AuditLogResource extends Resource
                         'accounting' => 'Accounting & Reconciliation (accounting)',
                         'sellers' => 'Sellers (sellers)',
                         'marketing' => 'Marketing & Flash Sales (marketing)',
+                        'promotions' => 'Promotions (promotions)',
                         'communications' => 'Communications (Email & SMS)',
                         'customer_activity' => 'Customer Activity & Reviews (customer_activity)',
                         'kyc' => 'KYC Verifications (kyc)',

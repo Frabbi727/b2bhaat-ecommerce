@@ -111,6 +111,8 @@ class MixMatchOfferService
 
     public function approve(MixMatchOffer $offer, User $admin): void
     {
+        $this->requirePending($offer);
+
         $overlap = $this->overlappingOffer($offer);
 
         if ($overlap !== null) {
@@ -130,6 +132,8 @@ class MixMatchOfferService
 
     public function reject(MixMatchOffer $offer, User $admin, string $reason): void
     {
+        $this->requirePending($offer);
+
         $reason = trim($reason);
 
         if ($reason === '') {
@@ -149,6 +153,12 @@ class MixMatchOfferService
 
     public function suspend(MixMatchOffer $offer, User $admin, string $reason): void
     {
+        $offer->refresh();
+
+        if ($offer->approval_status !== MixMatchApprovalStatus::Approved || $offer->suspended_at !== null) {
+            throw new MixMatchOfferException('Only an approved offer that is not suspended can be suspended.');
+        }
+
         $reason = trim($reason);
 
         if ($reason === '') {
@@ -167,6 +177,12 @@ class MixMatchOfferService
 
     public function unsuspend(MixMatchOffer $offer, User $admin): void
     {
+        $offer->refresh();
+
+        if ($offer->suspended_at === null) {
+            throw new MixMatchOfferException('This offer is not suspended.');
+        }
+
         $offer->forceFill([
             'suspended_at' => null,
             'suspended_by' => null,
@@ -432,6 +448,18 @@ class MixMatchOfferService
             return Carbon::parse((string) $value);
         } catch (Throwable) {
             return null;
+        }
+    }
+
+    /**
+     * Re-reads the offer so a second click on a stale page cannot decide it twice.
+     */
+    private function requirePending(MixMatchOffer $offer): void
+    {
+        $offer->refresh();
+
+        if ($offer->approval_status !== MixMatchApprovalStatus::Pending) {
+            throw new MixMatchOfferException('This offer was already reviewed.');
         }
     }
 

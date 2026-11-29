@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Notifications\Catalog;
 
+use App\Filament\Seller\Resources\MixMatchOffers\MixMatchOfferResource;
 use App\Models\MixMatchOffer;
+use Filament\Actions\Action;
 use Filament\Notifications\Notification as FilamentNotification;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -63,6 +65,13 @@ class MixMatchOfferDecided extends Notification implements ShouldQueue
         $bell = FilamentNotification::make()
             ->title($this->headline())
             ->body(e($this->offer->name).($this->reason !== null ? ': '.e($this->reason) : ''));
+
+        $bell->actions([
+            Action::make('view')
+                ->label('View offer')
+                ->button()
+                ->url(MixMatchOfferResource::getUrl('view', ['record' => $this->offer], panel: 'seller')),
+        ]);
 
         if ($this->decision === self::DECISION_APPROVED) {
             $bell->success();

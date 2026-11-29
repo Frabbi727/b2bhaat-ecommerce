@@ -349,4 +349,96 @@ class MixMatchOfferLifecycleTest extends TestCase
 
         $this->assertTrue($offer->fresh()->isLive());
     }
+
+    protected function pendingOffer(): MixMatchOffer
+    {
+        $this->makeProduct($this->seller, 'a');
+
+        return $this->service->save($this->seller, $this->data());
+    }
+
+    public function test_approve_only_works_on_a_pending_offer(): void
+    {
+        $offer = $this->pendingOffer();
+        $this->service->approve($offer, $this->admin);
+        $reviewedAt = $offer->fresh()->reviewed_at;
+        $this->travel(5)->minutes();
+
+        try {
+            $this->service->approve($offer->fresh(), $this->admin);
+            $this->fail('Approving an approved offer should be refused.');
+        } catch (MixMatchOfferException) {
+            $this->assertTrue($offer->fresh()->reviewed_at->eq($reviewedAt));
+        }
+
+    }
+
+    public function test_approve_refuses_a_rejected_offer(): void
+    {
+        $offer = $this->rejectedOffer();
+
+        $this->expectException(MixMatchOfferException::class);
+
+        $this->service->approve($offer, $this->admin);
+    }
+
+    public function test_reject_refuses_an_approved_offer(): void
+    {
+        $offer = $this->pendingOffer();
+        $this->service->approve($offer, $this->admin);
+
+        try {
+            $this->service->reject($offer->fresh(), $this->admin, 'Changed my mind');
+            $this->fail('Rejecting an approved offer should be refused.');
+        } catch (MixMatchOfferException) {
+            $this->assertSame(MixMatchApprovalStatus::Approved, $offer->fresh()->approval_status);
+            $this->assertNull($offer->fresh()->rejection_reason);
+        }
+    }
+
+    public function test_reject_refuses_an_already_rejected_offer(): void
+    {
+        $offer = $this->rejectedOffer();
+
+        $this->expectException(MixMatchOfferException::class);
+
+        $this->service->reject($offer, $this->admin, 'Again');
+    }
+
+    public function test_suspend_refuses_pending_and_already_suspended_offers(): void
+    {
+        $offer = $this->pendingOffer();
+
+        try {
+            $this->service->suspend($offer, $this->admin, 'Too early');
+            $this->fail('Suspending a pending offer should be refused.');
+        } catch (MixMatchOfferException) {
+            $this->assertNull($offer->fresh()->suspended_at);
+        }
+
+        $this->service->approve($offer, $this->admin);
+        $this->service->suspend($offer->fresh(), $this->admin, 'First');
+
+        $this->expectException(MixMatchOfferException::class);
+
+        $this->service->suspend($offer->fresh(), $this->admin, 'Second');
+    }
+
+    public function test_unsuspend_refuses_an_offer_that_is_not_suspended(): void
+    {
+        $offer = $this->pendingOffer();
+        $this->service->approve($offer, $this->admin);
+
+        $this->expectException(MixMatchOfferException::class);
+
+        $this->service->unsuspend($offer->fresh(), $this->admin);
+    }
+
+    protected function rejectedOffer(): MixMatchOffer
+    {
+        $offer = MixMatchOffer::factory()->create(['seller_id' => $this->seller->id, 'category_id' => $this->category->id]);
+        $this->service->reject($offer, $this->admin, 'No');
+
+        return $offer->fresh();
+    }
 }

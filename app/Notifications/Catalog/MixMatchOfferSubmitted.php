@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Notifications\Catalog;
 
+use App\Filament\Admin\Resources\MixMatchOffers\MixMatchOfferResource;
 use App\Models\MixMatchOffer;
+use Filament\Actions\Action;
 use Filament\Notifications\Notification as FilamentNotification;
 use Illuminate\Bus\Queueable;
 use Illuminate\Notifications\Notification;
@@ -38,7 +40,13 @@ class MixMatchOfferSubmitted extends Notification
         $bell = FilamentNotification::make()
             ->title($data['title'])
             ->body(e($data['body']))
-            ->warning();
+            ->warning()
+            ->actions([
+                Action::make('review')
+                    ->label('Review')
+                    ->button()
+                    ->url(MixMatchOfferResource::getUrl('view', ['record' => $this->offer], panel: 'admin')),
+            ]);
 
         return [...$data, ...$bell->getDatabaseMessage()];
     }
