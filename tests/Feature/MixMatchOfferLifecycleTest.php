@@ -225,6 +225,35 @@ class MixMatchOfferLifecycleTest extends TestCase
         Notification::assertNothingSent();
     }
 
+    public function test_seller_can_deactivate_an_approved_offer_whose_products_became_unsellable(): void
+    {
+        $product = $this->makeProduct($this->seller, 'a');
+        $startsAt = now()->subDay()->toDateTimeString();
+        $offer = $this->service->save($this->seller, $this->data(['starts_at' => $startsAt]));
+        $this->service->approve($offer, $this->admin);
+        $product->forceFill(['is_active' => false])->save();
+
+        $offer = $this->service->save($this->seller, $this->data(['starts_at' => $startsAt, 'is_active' => false]), $offer->fresh());
+
+        $this->assertFalse($offer->is_active);
+        $this->assertSame(MixMatchApprovalStatus::Approved, $offer->approval_status);
+    }
+
+    public function test_changing_terms_still_needs_a_sellable_product(): void
+    {
+        $product = $this->makeProduct($this->seller, 'a');
+        $startsAt = now()->subDay()->toDateTimeString();
+        $offer = $this->service->save($this->seller, $this->data(['starts_at' => $startsAt]));
+        $this->service->approve($offer, $this->admin);
+        $product->forceFill(['is_active' => false])->save();
+
+        $this->expectException(MixMatchOfferException::class);
+        $this->service->save($this->seller, $this->data([
+            'starts_at' => $startsAt,
+            'tiers' => [['min_quantity' => 3, 'discount_percent' => 7.0]],
+        ]), $offer->fresh());
+    }
+
     public function test_approve_refuses_overlap_with_live_offer(): void
     {
         $this->makeProduct($this->seller, 'a');

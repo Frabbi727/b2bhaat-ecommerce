@@ -38,7 +38,7 @@ class MixMatchOfferService
             throw new MixMatchOfferException('You can only edit your own offers.');
         }
 
-        $errors = $this->validationErrors($data, $seller, $offer);
+        $errors = $this->validationErrors($data, $seller, $offer, $this->editChangesApprovedTerms($offer, $data));
 
         if ($errors !== []) {
             throw new MixMatchOfferException($errors[0]);
@@ -179,10 +179,13 @@ class MixMatchOfferService
     /**
      * Every rule the offer breaks, in the order a seller should fix them.
      *
+     * When $termsChanged is false (a rename or on/off switch only) the product and overlap checks are skipped, so a
+     * seller can always rename an offer or switch it off.
+     *
      * @param  OfferData  $data
      * @return list<string>
      */
-    public function validationErrors(array $data, User $seller, ?MixMatchOffer $offer): array
+    public function validationErrors(array $data, User $seller, ?MixMatchOffer $offer, bool $termsChanged = true): array
     {
         $errors = [...$this->tierErrors($data['tiers'] ?? [])];
 
@@ -223,6 +226,10 @@ class MixMatchOfferService
 
                 return $errors;
             }
+        }
+
+        if (! $termsChanged) {
+            return $errors;
         }
 
         $categoryId = $scope === MixMatchOffer::SCOPE_CATEGORY ? (int) $data['category_id'] : null;
@@ -304,7 +311,7 @@ class MixMatchOfferService
      * @param  list<int>  $productIds
      * @return Builder<Product>
      */
-    private function eligibleProducts(int $sellerId, string $scope, ?int $categoryId, array $productIds): Builder
+    public function eligibleProducts(int $sellerId, string $scope, ?int $categoryId, array $productIds): Builder
     {
         $query = Product::query()->where('seller_id', $sellerId);
 
@@ -390,6 +397,29 @@ class MixMatchOfferService
             || $offer->starts_at === null
             || ! $offer->starts_at->equalTo($attributes['starts_at'])
             || ! $sameEnd;
+    }
+
+    /**
+     * @param  OfferData  $data
+     */
+    private function editChangesApprovedTerms(?MixMatchOffer $offer, array $data): bool
+    {
+        if ($offer === null) {
+            return true;
+        }
+
+        try {
+            $attributes = [
+                'scope' => $data['scope'] ?? null,
+                'category_id' => ($data['scope'] ?? null) === MixMatchOffer::SCOPE_CATEGORY ? ($data['category_id'] ?? null) : null,
+                'starts_at' => Carbon::parse($data['starts_at']),
+                'ends_at' => ($data['ends_at'] ?? null) !== null ? Carbon::parse($data['ends_at']) : null,
+            ];
+
+            return $this->changesApprovedTerms($offer, [...$data, 'product_ids' => $data['product_ids'] ?? [], 'tiers' => $data['tiers'] ?? []], $attributes);
+        } catch (Throwable) {
+            return true;
+        }
     }
 
     private function parseDate(mixed $value): ?Carbon
