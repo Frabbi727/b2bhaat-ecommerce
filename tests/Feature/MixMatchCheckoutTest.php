@@ -88,6 +88,10 @@ class MixMatchCheckoutTest extends TestCase
             $this->assertEqualsWithDelta(10.0, (float) $item->mix_match_percent, 0.001);
             $this->assertEqualsWithDelta($unit, (float) $item->unit_price, 0.001);
             $this->assertEqualsWithDelta($regular, (float) $item->original_unit_price, 0.001);
+            $this->assertSame([
+                ['min_quantity' => 11, 'discount_percent' => 10],
+                ['min_quantity' => 21, 'discount_percent' => 15],
+            ], $item->mix_match_tiers);
         }
     }
 
@@ -96,9 +100,10 @@ class MixMatchCheckoutTest extends TestCase
         $this->checkout('01899002202')->assertSet('errorMessage', '');
 
         $subOrder = Order::query()->with('subOrders.items')->sole()->subOrders->sole();
-        $rate = (float) $subOrder->items->first()->commission_rate;
-        $this->assertGreaterThan(0.0, $rate);
-        $this->assertEqualsWithDelta(2088.00 * $rate / 100, (float) $subOrder->commission_amount, 0.01);
+        foreach ($subOrder->items as $item) {
+            $this->assertEqualsWithDelta(12.00, (float) $item->commission_rate, 0.001);
+        }
+        $this->assertEqualsWithDelta(250.56, (float) $subOrder->commission_amount, 0.001);
     }
 
     public function test_offer_expiring_before_checkout_shows_price_change_stop(): void

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Traits\Auditable;
+use App\Services\Formatting\Money;
 use App\Services\Settings\StoreConfigurationService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -106,6 +107,30 @@ class ReturnRequest extends Model
         return $items
             ->map(fn (ReturnRequestItem $item): string => ($item->orderItem?->product?->title ?? 'Item').' × '.$item->quantity)
             ->implode(', ');
+    }
+
+    /**
+     * R4: what this return's lines gave up (positive) or got back (negative) because a Mix & Match tier changed.
+     */
+    public function offerAdjustmentTotal(): float
+    {
+        $items = $this->relationLoaded('items') ? $this->items : $this->items()->get();
+
+        return round((float) $items->sum(fn (ReturnRequestItem $item): float => (float) $item->offer_adjustment), 2);
+    }
+
+    /**
+     * An offer adjustment as buyers, sellers and admins read it: "−৳75.00" kept back from the refund, "+৳5.00" given
+     * back. Null when nothing changed.
+     */
+    public static function offerAdjustmentAmount(float $total): ?string
+    {
+        $total = round($total, 2);
+        if ($total == 0.0) {
+            return null;
+        }
+
+        return ($total > 0 ? '−' : '+').Money::taka(abs($total));
     }
 
     public function reasonLabel(): string

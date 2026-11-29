@@ -121,6 +121,11 @@ class ReturnRequestInfolist
                     ->label('Decided')
                     ->dateTime('d M Y, g:i A')
                     ->placeholder('—'),
+                TextEntry::make('offer_adjustment')
+                    ->label('Offer adjustment')
+                    ->state(fn (ReturnRequest $record): ?string => ReturnRequest::offerAdjustmentAmount($record->offerAdjustmentTotal()))
+                    ->helperText('Mix & Match discount the kept units lost (−) or got back (+), taken from the refund.')
+                    ->visible(fn (ReturnRequest $record): bool => $record->offerAdjustmentTotal() != 0.0),
                 TextEntry::make('seller_note')
                     ->label('Note')
                     ->placeholder('No note'),

@@ -8,6 +8,7 @@ use App\Models\MixMatchOffer;
 use App\Models\MixMatchOfferProduct;
 use App\Models\MixMatchOfferTier;
 use App\Models\Product;
+use App\Models\SalesChannel;
 use Illuminate\Support\Collection;
 
 /**
@@ -29,6 +30,11 @@ class MixMatchPricing
      * @var array<int, MixMatchOffer|null>
      */
     private array $offers = [];
+
+    /**
+     * Id of the wholesale-only sales channel, looked up once per request.
+     */
+    private ?int $wholesaleChannelId = null;
 
     /**
      * The live offer that prices this product, or null. With overlapping offers the earliest approved wins.
@@ -66,6 +72,9 @@ class MixMatchPricing
         if ($pending === []) {
             return;
         }
+
+        // Badges need it per card; looked up here so a primed listing asks no more
+        $this->wholesaleChannelId();
 
         $missingSellers = array_values(array_filter(
             $sellerIds,
@@ -117,10 +126,15 @@ class MixMatchPricing
     }
 
     /**
-     * Listing badge such as "Mix & Match · up to 10% off", from already loaded tiers.
+     * Listing badge such as "Mix & Match · up to 10% off", from already loaded tiers. Product cards show the retail
+     * price, so a wholesale-only product gets no badge.
      */
     public function badgeFor(Product $product): ?string
     {
+        if ($this->isWholesaleOnly($product)) {
+            return null;
+        }
+
         $offer = $this->offerFor($product);
         if ($offer === null || $offer->tiers->isEmpty()) {
             return null;
@@ -129,6 +143,20 @@ class MixMatchPricing
         $max = (float) $offer->tiers->max('discount_percent');
 
         return 'Mix & Match · up to '.self::formatPercent($max).'% off';
+    }
+
+    private function isWholesaleOnly(Product $product): bool
+    {
+        if ($product->relationLoaded('salesChannel')) {
+            return $product->salesChannel?->slug === SalesChannel::WHOLESALE;
+        }
+
+        return (int) $product->sales_channel_id === $this->wholesaleChannelId();
+    }
+
+    private function wholesaleChannelId(): int
+    {
+        return $this->wholesaleChannelId ??= (int) SalesChannel::where('slug', SalesChannel::WHOLESALE)->value('id');
     }
 
     /**

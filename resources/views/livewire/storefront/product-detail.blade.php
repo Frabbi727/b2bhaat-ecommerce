@@ -459,7 +459,7 @@
                     <div
                         class="space-y-3 pt-2"
                         x-data="{
-                            minimum: {{ (int) ($wholesaleMinimum ?? 1) }},
+                            minimum: {{ $mixMatchOffer ? 1 : (int) ($wholesaleMinimum ?? 1) }},
                             get chosen() { return Object.values($wire.matrixQuantities ?? {}).reduce((sum, quantity) => sum + Math.max(0, parseInt(quantity) || 0), 0) },
                         }"
                     >
@@ -505,7 +505,11 @@
                             <div class="flex items-center justify-between text-xs" aria-live="polite">
                                 <span class="text-slate-500">Chosen so far</span>
                                 <span class="font-bold" :class="chosen >= minimum ? 'text-emerald-700' : 'text-slate-800'">
-                                    <span x-text="chosen">0</span> of {{ (int) ($wholesaleMinimum ?? 1) }} {{ $product->unit?->symbol }} minimum
+                                    @if ($mixMatchOffer)
+                                        <span x-text="chosen">0</span> {{ $product->unit?->symbol }} chosen · min. {{ (int) ($wholesaleMinimum ?? 1) }} with eligible products
+                                    @else
+                                        <span x-text="chosen">0</span> of {{ (int) ($wholesaleMinimum ?? 1) }} {{ $product->unit?->symbol }} minimum
+                                    @endif
                                 </span>
                             </div>
                             <button

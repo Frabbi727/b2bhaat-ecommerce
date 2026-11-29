@@ -293,7 +293,17 @@ class ProductDetail extends Component
 
         $totalUnits = array_sum(array_map('intval', $this->matrixQuantities));
 
-        if ($totalUnits < $moq) {
+        // R3/P13: a product in a live Mix & Match offer may be added below its own MOQ; checkout checks the group
+        $isInOffer = app(MixMatchPricing::class)->offerFor($this->product) !== null;
+
+        if ($isInOffer && $totalUnits < 1) {
+            $this->errorMessage = 'Choose at least 1 unit to add to your cart.';
+            $this->dispatch('toast', message: $this->errorMessage, tone: 'error', cart: false);
+
+            return;
+        }
+
+        if (! $isInOffer && $totalUnits < $moq) {
             $this->errorMessage = "Wholesale bulk order requires at least {$moq} units. You currently selected {$totalUnits}.";
             $this->dispatch('toast', message: $this->errorMessage, tone: 'error', cart: false);
 

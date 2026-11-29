@@ -47,7 +47,8 @@ class OrderSplitterService
      *         flash_sale_product_id?: ?int,
      *         original_unit_price?: ?float,
      *         mix_match_offer_id?: ?int,
-     *         mix_match_percent?: ?float
+     *         mix_match_percent?: ?float,
+     *         mix_match_tiers?: ?list<array{min_quantity: int, discount_percent: float}>
      *     }>
      * } $data
      */
@@ -274,6 +275,7 @@ class OrderSplitterService
                         'original_unit_price' => $itemData['original_unit_price'] ?? null,
                         'mix_match_offer_id' => $itemData['mix_match_offer_id'] ?? null,
                         'mix_match_percent' => $itemData['mix_match_percent'] ?? null,
+                        'mix_match_tiers' => $itemData['mix_match_tiers'] ?? null,
                         'quantity' => $itemData['quantity'],
                         'total_price' => Money::lineTotal([$itemData]),
                         'commission_rate' => round((float) $entry['commission_rate'], 2),

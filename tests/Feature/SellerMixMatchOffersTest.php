@@ -25,11 +25,13 @@ use App\Models\SellerProfile;
 use App\Models\SubOrder;
 use App\Models\Unit;
 use App\Models\User;
+use App\Notifications\Catalog\MixMatchOfferSubmitted;
 use App\Services\Promotions\MixMatchPerformance;
 use Database\Seeders\SystemLookupSeeder;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
 use Livewire\Livewire;
 use Tests\TestCase;
 
@@ -274,6 +276,28 @@ class SellerMixMatchOffersTest extends TestCase
         $offer->refresh();
         $this->assertFalse($offer->is_active);
         $this->assertSame(MixMatchApprovalStatus::Approved, $offer->approval_status);
+    }
+
+    public function test_editing_tiers_of_approved_offer_sends_it_back_for_review_and_notifies_admins(): void
+    {
+        $this->makeProduct($this->seller, 'shirt-a');
+        $admin = User::factory()->create(['role_id' => Role::firstOrCreate(['slug' => 'super_admin'], ['name' => 'Super Admin'])->id, 'is_active' => true]);
+        $offer = MixMatchOffer::factory()->approved()->withTiers([[10, 5], [20, 10]])->create(['seller_id' => $this->seller->id, 'category_id' => $this->category->id]);
+        Notification::fake();
+
+        Livewire::test(EditMixMatchOffer::class, ['record' => $offer->getKey()])
+            ->fillForm(['tiers' => [
+                ['min_quantity' => 10, 'discount_percent' => 5],
+                ['min_quantity' => 30, 'discount_percent' => 15],
+            ]])
+            ->call('save')
+            ->assertHasNoFormErrors()
+            ->assertNotified('Offer sent for review');
+
+        $offer->refresh();
+        $this->assertSame(MixMatchApprovalStatus::Pending, $offer->approval_status);
+        $this->assertSame([10, 30], $offer->tiers->pluck('min_quantity')->all());
+        Notification::assertSentTo($admin, MixMatchOfferSubmitted::class);
     }
 
     public function test_seller_creates_offer_for_picked_products_and_preview_lists_them(): void

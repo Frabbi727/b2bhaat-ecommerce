@@ -229,6 +229,17 @@
                             @endif
                         @endforeach
 
+                        {{-- R4: a settled return whose refund changed because the kept units dropped a Mix & Match tier --}}
+                        @foreach ($subOrder->returnRequests->where('status', \App\Models\ReturnRequest::STATUS_APPROVED) as $settledReturn)
+                            @php $offerAdjustment = \App\Models\ReturnRequest::offerAdjustmentAmount($settledReturn->offerAdjustmentTotal()); @endphp
+                            @if ($offerAdjustment !== null)
+                                <div class="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[12px] text-slate-700">
+                                    <span class="font-bold">Bulk discount adjusted: {{ $offerAdjustment }}</span>
+                                    on your return of {{ $settledReturn->itemsSummary() }}.
+                                </div>
+                            @endif
+                        @endforeach
+
                         <!-- Package Action Controls (Cancel / Return Dispute) -->
                         <div class="flex items-center justify-between text-xs pt-1">
                             <div>

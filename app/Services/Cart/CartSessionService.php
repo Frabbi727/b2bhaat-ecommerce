@@ -4,6 +4,7 @@ namespace App\Services\Cart;
 
 use App\Models\Coupon;
 use App\Models\MixMatchOffer;
+use App\Models\MixMatchOfferTier;
 use App\Models\Product;
 use App\Models\ProductPrice;
 use App\Models\ProductVariation;
@@ -254,6 +255,7 @@ class CartSessionService
                 'seller_name' => $product->seller?->sellerProfile?->store_name ?? $product->seller?->name,
                 'mix_match_offer_id' => null,
                 'mix_match_percent' => null,
+                'mix_match_tiers' => null,
             ];
         }
 
@@ -368,15 +370,6 @@ class CartSessionService
     }
 
     /**
-     * Re-price every non-quoted wholesale line of a product on the lot total (all variations together).
-     * Kept for callers of the public API: the whole-cart pass does this, together with the offer groups.
-     */
-    public function repriceWholesaleGroup(int $productId): void
-    {
-        $this->repriceAllLines();
-    }
-
-    /**
      * Groups of cart lines priced together by a Mix & Match offer (same seller, same channel, same offer),
      * for the cart summary.
      *
@@ -474,6 +467,7 @@ class CartSessionService
         foreach ($items as $key => $item) {
             $items[$key]['mix_match_offer_id'] = null;
             $items[$key]['mix_match_percent'] = null;
+            $items[$key]['mix_match_tiers'] = null;
 
             if ($item['is_quoted'] ?? false) {
                 continue;
@@ -509,6 +503,7 @@ class CartSessionService
         foreach ($groupedLines as $key => ['group' => $groupKey, 'base' => $basePrice]) {
             $offer = $groups[$groupKey]['offer'];
             $items[$key]['mix_match_offer_id'] = (int) $offer->getKey();
+            $items[$key]['mix_match_tiers'] = $this->tierSnapshot($offer);
 
             $tier = $offers->tierFor($offer, $groups[$groupKey]['quantity']);
             if ($tier === null) {
@@ -552,6 +547,24 @@ class CartSessionService
         $matchedTier = $this->resolveTierRecord($channelPrices, $quantity);
 
         return $matchedTier ? (float) $matchedTier->unit_price : null;
+    }
+
+    /**
+     * The offer's tier ladder as the buyer sees it now, kept on the line (and the order item) so returns re-tier
+     * against the tiers bought under, not tiers the seller edits later.
+     *
+     * @return list<array{min_quantity: int, discount_percent: float}>
+     */
+    private function tierSnapshot(MixMatchOffer $offer): array
+    {
+        return $offer->tiers
+            ->sortBy('min_quantity')
+            ->map(fn (MixMatchOfferTier $tier): array => [
+                'min_quantity' => (int) $tier->min_quantity,
+                'discount_percent' => (float) $tier->discount_percent,
+            ])
+            ->values()
+            ->all();
     }
 
     /**

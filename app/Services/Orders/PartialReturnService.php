@@ -180,11 +180,14 @@ class PartialReturnService
             $subOrder->update(['fulfillment_status_id' => $returnedStatus->id]);
         }
 
+        $offerAdjustment = ReturnRequest::offerAdjustmentAmount((float) $lines->sum(fn (ReturnRequestItem $line): float => (float) $line->offer_adjustment));
+        $offerNote = $offerAdjustment === null ? '' : ' Bulk discount adjusted '.$offerAdjustment.'.';
+
         OrderTrackingLog::create([
             'sub_order_id' => $subOrder->id,
             'fulfillment_status_id' => $returnedStatus->id ?? $subOrder->fulfillment_status_id,
             'title' => $completes ? 'Return Approved by Supplier' : 'Part of the parcel returned',
-            'description' => 'Returned: '.$returnRequest->itemsSummary().'. Refund ৳'.number_format($amounts['refund'], 2).'. '.$reason,
+            'description' => 'Returned: '.$returnRequest->itemsSummary().'. Refund ৳'.number_format($amounts['refund'], 2).'. '.$reason.$offerNote,
             'hub_location' => 'Merchant Hub',
             'logged_at' => now(),
         ]);

@@ -352,7 +352,7 @@ class MixMatchOfferResource extends Resource
             ->multiple()
             ->searchable()
             ->getSearchResultsUsing(fn (string $search, Get $get): array => static::ownProducts($get('scope'), $get('category_id'))
-                ->where('title', 'like', '%'.$search.'%')
+                ->whereRaw('LOWER(title) LIKE ?', ['%'.mb_strtolower($search).'%'])
                 ->orderBy('title')
                 ->limit(50)
                 ->pluck('title', 'id')

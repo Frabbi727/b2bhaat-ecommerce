@@ -87,6 +87,22 @@ class MixMatchStorefrontTest extends TestCase
             ->assertDontSee('up to 30% off');
     }
 
+    public function test_badge_only_for_products_sold_to_retail_buyers(): void
+    {
+        $this->offer($this->seller, [[10, 5], [20, 10]]);
+        $retail = $this->makeProduct($this->seller, 'retail-nail');
+        $both = $this->makeProduct($this->seller, 'both-nail', wholesaleBrackets: [[50, null, 80]]);
+        $wholesaleOnly = $this->makeProduct($this->seller, 'wholesale-nail', wholesaleBrackets: [[50, null, 80]]);
+        $wholesaleOnly->update(['sales_channel_id' => SalesChannel::where('slug', SalesChannel::WHOLESALE)->value('id')]);
+        $pricing = app(MixMatchPricing::class);
+
+        $this->assertSame('Mix & Match · up to 10% off', $pricing->badgeFor($retail->fresh()));
+        $this->assertSame('Mix & Match · up to 10% off', $pricing->badgeFor($both->fresh()->load('salesChannel')));
+        $this->assertNull($pricing->badgeFor($wholesaleOnly->fresh()));
+        $this->assertNull($pricing->badgeFor($wholesaleOnly->fresh()->load('salesChannel')));
+        $this->assertNotNull($pricing->offerFor($wholesaleOnly), 'The offer still prices the wholesale-only product');
+    }
+
     public function test_catalog_offer_filter_lists_only_eligible_products(): void
     {
         $offer = $this->offer($this->seller, [[10, 5]], 'Nail mix');
@@ -162,6 +178,35 @@ class MixMatchStorefrontTest extends TestCase
 
         Livewire::test(ProductDetail::class, ['slug' => $product->slug])
             ->assertSee('Min. 50 — or mix with eligible products');
+    }
+
+    public function test_wholesale_buyer_adds_offer_product_below_own_moq_from_product_page(): void
+    {
+        $this->offer($this->seller, [[10, 5]]);
+        $inOffer = $this->makeProduct($this->seller, 'mixable-nail', wholesaleBrackets: [[50, null, 80]]);
+        $otherCategory = Category::create(['name' => 'Paint', 'slug' => 'paint', 'is_active' => true]);
+        $plain = $this->makeProduct($this->seller, 'plain-paint', wholesaleBrackets: [[50, null, 80]], category: $otherCategory);
+        $inOffer->variations()->update(['stock_quantity' => 100]);
+        $plain->variations()->update(['stock_quantity' => 100]);
+        $this->actingAs(User::factory()->create([
+            'role_id' => Role::where('slug', 'wholesale_buyer')->value('id'),
+            'is_wholesale_approved' => true,
+        ]));
+
+        Livewire::test(ProductDetail::class, ['slug' => $inOffer->slug])
+            ->set('matrixQuantities.'.$inOffer->variations()->value('id'), 5)
+            ->call('addBulkMatrixToCart')
+            ->assertSet('errorMessage', '')
+            ->assertSee('chosen · min. 50 with eligible products');
+
+        Livewire::test(ProductDetail::class, ['slug' => $plain->slug])
+            ->set('matrixQuantities.'.$plain->variations()->value('id'), 5)
+            ->call('addBulkMatrixToCart')
+            ->assertSet('errorMessage', 'Wholesale bulk order requires at least 50 units. You currently selected 5.');
+
+        $lines = collect(app(CartSessionService::class)->getItems());
+        $this->assertSame([$inOffer->id], $lines->pluck('product_id')->all());
+        $this->assertSame(5, (int) $lines->first()['quantity']);
     }
 
     public function test_cart_shows_group_progress_and_next_tier_copy(): void

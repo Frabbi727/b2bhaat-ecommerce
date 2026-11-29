@@ -96,7 +96,7 @@ class OrderTracking extends Component
             'subOrders.seller.sellerProfile',
             'subOrders.fulfillmentStatus',
             'subOrders.trackingLogs.fulfillmentStatus',
-            'subOrders.returnRequests',
+            'subOrders.returnRequests.items.orderItem.product',
             'subOrders.refunds',
             'subOrders.items.product',
         ])->where('tracking_token', trim($token))->first();
@@ -146,7 +146,7 @@ class OrderTracking extends Component
             'subOrders.seller.sellerProfile',
             'subOrders.fulfillmentStatus',
             'subOrders.trackingLogs.fulfillmentStatus',
-            'subOrders.returnRequests',
+            'subOrders.returnRequests.items.orderItem.product',
             'subOrders.refunds',
             'subOrders.items.product',
         ])->where(function ($q) use ($trimmedOrderNumber) {

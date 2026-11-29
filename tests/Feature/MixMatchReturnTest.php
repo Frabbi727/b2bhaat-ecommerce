@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Filament\Seller\Resources\ReturnRequests\Pages\ViewReturnRequest;
 use App\Livewire\Storefront\OrderTracking;
 use App\Models\Accounting\AccountingJournalLine;
 use App\Models\Category;
@@ -12,6 +13,7 @@ use App\Models\MixMatchOffer;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\OrderStatus;
+use App\Models\OrderTrackingLog;
 use App\Models\PaymentMethod;
 use App\Models\PaymentStatus;
 use App\Models\ProductVariation;
@@ -27,6 +29,7 @@ use App\Services\Logistics\CourierStatusService;
 use App\Services\Orders\OrderDisputeService;
 use Database\Seeders\DemoCatalogSeeder;
 use Database\Seeders\SystemLookupSeeder;
+use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
 use Tests\TestCase;
@@ -73,9 +76,10 @@ class MixMatchReturnTest extends TestCase
      * A delivered, prepaid parcel (no delivery fee, optional coupon) with commission at 10% on every line.
      *
      * @param  list<array{quantity: int, paid: float, original: float, percent: float|null}>  $lines
+     * @param  list<array{min_quantity: int, discount_percent: float}>|null  $tierSnapshot  tiers kept on the order items (null = order placed before the snapshot existed)
      * @return array{0: SubOrder, 1: list<OrderItem>}
      */
-    private function deliveredParcel(MixMatchOffer $offer, array $lines, float $coupon = 0.0): array
+    private function deliveredParcel(MixMatchOffer $offer, array $lines, float $coupon = 0.0, ?array $tierSnapshot = null): array
     {
         $subtotal = round(array_sum(array_map(fn (array $line): float => $line['paid'] * $line['quantity'], $lines)), 2);
         $number = 'ORD-MM-'.uniqid();
@@ -121,6 +125,7 @@ class MixMatchReturnTest extends TestCase
                 'commission_rate' => 10,
                 'mix_match_offer_id' => $offer->id,
                 'mix_match_percent' => $line['percent'],
+                'mix_match_tiers' => $tierSnapshot,
             ]);
         }
 
@@ -318,6 +323,47 @@ class MixMatchReturnTest extends TestCase
 
         $this->assertEqualsWithDelta(375.00, $this->refundFor($request), 0.001);
         $this->assertEqualsWithDelta(75.00, (float) $request->items()->sum('offer_adjustment'), 0.001);
+    }
+
+    public function test_return_re_tiers_against_tiers_bought_under_after_seller_edits_them(): void
+    {
+        $offer = $this->offer([[10, 5], [20, 10]]);
+        [$parcel, [$first]] = $this->deliveredParcel($offer, [
+            ['quantity' => 10, 'paid' => 90.00, 'original' => 100.00, 'percent' => 10.00],
+            ['quantity' => 10, 'paid' => 90.00, 'original' => 100.00, 'percent' => 10.00],
+        ], tierSnapshot: [['min_quantity' => 10, 'discount_percent' => 5.0], ['min_quantity' => 20, 'discount_percent' => 10.0]]);
+
+        // The seller replaces the ladder after the order: with these tiers the 15 kept units would lose all 10%
+        $offer->tiers()->delete();
+        $offer->tiers()->create(['min_quantity' => 1000, 'discount_percent' => 5]);
+
+        $request = $this->returnItems($parcel, [$first->id => 5]);
+
+        $this->assertEqualsWithDelta(375.00, $this->refundFor($request), 0.001);
+        $this->assertEqualsWithDelta(75.00, (float) $request->items()->sum('offer_adjustment'), 0.001);
+    }
+
+    public function test_settled_return_shows_offer_adjustment_to_buyer_and_in_tracking_log(): void
+    {
+        [$parcel, [$first, $second]] = $this->twentyUnitParcel();
+        $adjusted = $this->returnItems($parcel, [$first->id => 5]);
+
+        $this->assertStringEndsWith(' Bulk discount adjusted −৳75.00.', (string) OrderTrackingLog::where('sub_order_id', $parcel->id)->latest('id')->value('description'));
+
+        // 14 kept units still at 5%: ৳5 of the earlier deduction comes back
+        $this->returnItems($parcel, [$second->id => 1]);
+        $this->assertStringEndsWith(' Bulk discount adjusted +৳5.00.', (string) OrderTrackingLog::where('sub_order_id', $parcel->id)->latest('id')->value('description'));
+
+        $this->actingAs($this->customer);
+        Livewire::test(OrderTracking::class, ['orderNumber' => $parcel->order->order_number])
+            ->assertSee('Bulk discount adjusted: −৳75.00')
+            ->assertSee('Bulk discount adjusted: +৳5.00');
+
+        Filament::setCurrentPanel(Filament::getPanel('seller'));
+        $this->actingAs($this->seller);
+        Livewire::test(ViewReturnRequest::class, ['record' => $adjusted->getRouteKey()])
+            ->assertSee('Offer adjustment')
+            ->assertSee('−৳75.00');
     }
 
     public function test_order_tracking_return_form_shows_adjustment_preview(): void

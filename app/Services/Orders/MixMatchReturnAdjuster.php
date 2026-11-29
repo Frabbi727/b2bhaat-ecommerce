@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace App\Services\Orders;
 
 use App\Models\MixMatchOffer;
+use App\Models\MixMatchOfferTier;
 use App\Models\OrderItem;
 use App\Models\ReturnRequestItem;
 use App\Models\SubOrder;
-use App\Services\Promotions\MixMatchPricing;
 use Illuminate\Support\Collection;
 
 /**
@@ -19,14 +19,14 @@ use Illuminate\Support\Collection;
  * the difference (or gives some back). The return that completes the parcel takes no adjustment: the
  * "last return takes whatever is left" step in PartialReturnService already gives earlier deductions back.
  *
- * The order snapshot decides which lines belong to an offer and what they paid. The re-tier lookup uses the offer's
- * current tiers (soft-deleted offers included), since the snapshot keeps only the percentage applied.
+ * The order snapshot decides which lines belong to an offer, what they paid and which tier ladder they bought under
+ * (`order_items.mix_match_tiers`). Only orders placed before that snapshot existed fall back to the offer's current
+ * tiers (soft-deleted offers included).
  */
 class MixMatchReturnAdjuster
 {
     public function __construct(
         protected PartialReturnService $partialReturnService,
-        protected MixMatchPricing $pricing,
     ) {}
 
     /**
@@ -66,25 +66,71 @@ class MixMatchReturnAdjuster
         $adjustments = [];
 
         foreach ($groups as $offerId => $items) {
-            $offer = MixMatchOffer::withTrashed()->with('tiers')->find($offerId);
-            if (! $offer instanceof MixMatchOffer) {
+            $tiers = $this->tierLadder((int) $offerId, $items);
+            if ($tiers === null) {
                 continue;
             }
 
-            $adjustments += $this->groupAdjustments($offer, $items, $kept, $returning, $earlierLines, $subtotal, $discount);
+            $adjustments += $this->groupAdjustments($tiers, $items, $kept, $returning, $earlierLines, $subtotal, $discount);
         }
 
         return $adjustments;
     }
 
     /**
+     * The tiers the group was bought under: the order snapshot, or (orders placed before the snapshot existed) the
+     * offer's current tiers. Null when neither is available.
+     *
+     * @param  Collection<int, OrderItem>  $items
+     * @return list<array{min_quantity: int, discount_percent: float}>|null
+     */
+    private function tierLadder(int $offerId, Collection $items): ?array
+    {
+        $snapshot = $items->first(fn (OrderItem $item): bool => is_array($item->mix_match_tiers))?->mix_match_tiers;
+        if (is_array($snapshot)) {
+            return array_values(array_map(fn (array $tier): array => [
+                'min_quantity' => (int) $tier['min_quantity'],
+                'discount_percent' => (float) $tier['discount_percent'],
+            ], $snapshot));
+        }
+
+        $offer = MixMatchOffer::withTrashed()->with('tiers')->find($offerId);
+        if (! $offer instanceof MixMatchOffer) {
+            return null;
+        }
+
+        return $offer->tiers
+            ->map(fn (MixMatchOfferTier $tier): array => ['min_quantity' => (int) $tier->min_quantity, 'discount_percent' => (float) $tier->discount_percent])
+            ->values()
+            ->all();
+    }
+
+    /**
+     * The percentage of the highest tier whose minimum is reached by $units, or 0.
+     *
+     * @param  list<array{min_quantity: int, discount_percent: float}>  $tiers
+     */
+    private function percentAt(array $tiers, int $units): float
+    {
+        $reached = null;
+        foreach ($tiers as $tier) {
+            if ($tier['min_quantity'] <= $units && ($reached === null || $tier['min_quantity'] > $reached['min_quantity'])) {
+                $reached = $tier;
+            }
+        }
+
+        return $reached['discount_percent'] ?? 0.0;
+    }
+
+    /**
+     * @param  list<array{min_quantity: int, discount_percent: float}>  $tiers  the ladder the group was bought under
      * @param  Collection<int, OrderItem>  $items  the offer group's lines in this parcel
      * @param  array<int, int>  $kept  order item id => units the buyer keeps after this return
      * @param  array<int, int>  $returning  order item id => units coming back now
      * @param  Collection<int, ReturnRequestItem>  $earlierLines  lines of earlier approved refund returns
      * @return array<int, float>
      */
-    private function groupAdjustments(MixMatchOffer $offer, Collection $items, array $kept, array $returning, Collection $earlierLines, float $subtotal, float $discount): array
+    private function groupAdjustments(array $tiers, Collection $items, array $kept, array $returning, Collection $earlierLines, float $subtotal, float $discount): array
     {
         $discounted = $items->filter(fn (OrderItem $item): bool => $item->mix_match_percent !== null);
         $returningLines = $discounted->filter(fn (OrderItem $item): bool => ($returning[$item->id] ?? 0) > 0)->values();
@@ -94,7 +140,7 @@ class MixMatchReturnAdjuster
 
         $oldPercent = (float) $discounted->max(fn (OrderItem $item): float => (float) $item->mix_match_percent);
         $keptUnits = (int) $items->sum(fn (OrderItem $item): int => $kept[$item->id] ?? 0);
-        $newPercent = min($oldPercent, (float) ($this->pricing->tierFor($offer, $keptUnits)?->discount_percent ?? 0));
+        $newPercent = min($oldPercent, $this->percentAt($tiers, $keptUnits));
 
         $required = 0.0;
         foreach ($discounted as $item) {
