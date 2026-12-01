@@ -137,7 +137,7 @@ class OrdersRelationManager extends RelationManager
             return self::PAYMENT_OPTIONS['prepaid'];
         }
 
-        return $record->is_self_delivered ? self::PAYMENT_OPTIONS['self_collected_cod'] : self::PAYMENT_OPTIONS['courier_cod'];
+        return $record->is_self_delivered === true ? self::PAYMENT_OPTIONS['self_collected_cod'] : self::PAYMENT_OPTIONS['courier_cod'];
     }
 
     private static function channelOf(SubOrder $record): string

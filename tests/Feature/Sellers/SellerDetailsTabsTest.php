@@ -304,8 +304,8 @@ class SellerDetailsTabsTest extends TestCase
             ->assertSee('Correction (reverses an earlier entry)')
             ->assertSee('Net commission in range')
             ->assertSee('৳150.00')
-            ->assertTableColumnStateSet('collection_status', 'Received', $courierEntry)
-            ->assertTableColumnStateSet('collection_status', 'Owed (while balance below zero)', $selfEntry);
+            ->assertSee('Received ৳100.00 · Owed ৳50.00')
+            ->assertDontSee('Owed (while balance below zero)');
 
         $rows = $tab->instance()->getFilteredTableQuery()->get();
         $this->assertSame(4, $rows->count());
@@ -315,10 +315,9 @@ class SellerDetailsTabsTest extends TestCase
         $tab->filterTable('how_collected', 'balance')
             ->assertCanSeeTableRecords([$selfEntry])
             ->assertCanNotSeeTableRecords([$courierEntry, $refundedEntry])
-            ->resetTableFilters()
-            ->filterTable('collection_status', 'owed')
-            ->assertCanSeeTableRecords([$selfEntry])
-            ->assertCanNotSeeTableRecords([$courierEntry])
+            ->filterTable('how_collected', 'payout')
+            ->assertCanSeeTableRecords([$courierEntry, $refundedEntry, $reversal])
+            ->assertCanNotSeeTableRecords([$selfEntry])
             ->resetTableFilters()
             ->filterTable('date_range', ['preset' => 'last_month'])
             ->assertCanSeeTableRecords([$novemberEntry])
@@ -329,6 +328,38 @@ class SellerDetailsTabsTest extends TestCase
             route('filament.admin.resources.accounting-journal-entries.view', $courierEntry->id),
             CommissionRelationManager::entryUrl($courierEntry->id),
         );
+    }
+
+    public function test_owed_in_the_footer_never_exceeds_the_balance_below_zero(): void
+    {
+        $sale = $this->subOrder('SO-S1', '2026-12-02 10:00', payment: 'bkash');
+        $selfCollected = $this->subOrder('SO-S2', '2026-12-03 10:00', selfDelivered: true);
+
+        // The seller has ৳120 of earnings with us, then owes ৳200 commission on cash they kept: ৳80 below zero
+        app(JournalPostingService::class)->post(new JournalEntryData(
+            entryDate: '2026-12-02',
+            financialEvent: 'order_prepaid_received',
+            idempotencyKey: 'tabs-earnings',
+            description: 'Test earnings',
+            lines: [
+                new JournalLineData(accountSlug: 'courier_cod_receivable', debit: 120.00),
+                new JournalLineData(accountSlug: 'seller_wallet_payable', credit: 120.00, sellerId: $this->seller->id, subOrderId: $sale->id),
+            ],
+        ));
+        $selfEntry = $this->commissionEntry('2026-12-05', 200.00, $selfCollected, 'cod_self_delivered');
+
+        $fromBalance = app(SellerMoneyService::class)->summary($this->seller->id)['they_owe_us']['from_balance'];
+        $journal = app(SellerMoneyService::class)->periodFigures($this->seller->id, '2026-12-01', '2026-12-15');
+        $this->assertSame(80.0, $fromBalance);
+        $this->assertSame(80.0, $journal['commission_owed']);
+        $this->assertLessThanOrEqual($fromBalance, $journal['commission_owed']);
+
+        $this->commissionTab()
+            ->assertCanSeeTableRecords([$selfEntry])
+            ->assertSee('Charged to their balance (they kept the cash)')
+            ->assertSee('Received ৳120.00 · Owed ৳80.00')
+            ->assertDontSee('Owed (while balance below zero)')
+            ->assertDontSee('Owed ৳200.00');
     }
 
     public function test_other_sellers_rows_never_appear(): void

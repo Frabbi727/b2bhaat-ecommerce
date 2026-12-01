@@ -27,10 +27,10 @@ use Illuminate\Support\Facades\DB;
  * Rows are the grouped journal query wrapped as a sub-select named like the journal entries table, so Filament
  * pages, sorts and filters it as plain rows keyed by entry id.
  *
- * Received or owed: commission cut from a payout is received. Commission charged to the balance of a seller who
- * kept the cash is shown "Owed (while balance below zero)" on every such row while their balance is below zero,
- * and received once it is not. That is a seller-level state, so the owed rows can add up to more than the balance
- * below zero; the decision panel carries the exact amount owed.
+ * Rows say only how we get the commission (cut from a payout, or charged to the balance of a seller who kept the
+ * cash). Whether it is received or owed is shown once, as totals for the date range in the footer, from
+ * `SellerMoneyService::periodFigures()`: owed there is capped at what the seller's balance is below zero, which a
+ * per-row badge could not honour.
  */
 class CommissionRelationManager extends RelationManager
 {
@@ -39,15 +39,9 @@ class CommissionRelationManager extends RelationManager
         'balance' => 'Charged to their balance (they kept the cash)',
     ];
 
-    public const RECEIVED = 'Received';
-
-    public const OWED = 'Owed (while balance below zero)';
-
     protected static string $relationship = 'subOrders';
 
     protected static ?string $title = 'Commission';
-
-    protected ?bool $sellerOwesFromBalance = null;
 
     public static function canViewForRecord(Model $ownerRecord, string $pageClass): bool
     {
@@ -94,13 +88,6 @@ class CommissionRelationManager extends RelationManager
                     ->formatStateUsing(fn ($state): string => Money::taka($state))
                     ->color(fn ($state): ?string => (float) $state < 0 ? 'danger' : null)
                     ->alignEnd(),
-                TextColumn::make('collection_status')
-                    ->label('Received or owed')
-                    ->badge()
-                    ->state(fn (AccountingJournalEntry $record): string => (bool) $record->getAttribute('is_self_delivered') && $this->sellerOwesFromBalance()
-                        ? self::OWED
-                        : self::RECEIVED)
-                    ->color(fn (string $state): string => $state === self::OWED ? 'warning' : 'success'),
             ])
             ->filters([
                 DateRangeFilter::make('entry_date'),
@@ -110,14 +97,6 @@ class CommissionRelationManager extends RelationManager
                     ->query(fn (Builder $query, array $data): Builder => match ($data['value'] ?? null) {
                         'balance' => $this->whereSelfDelivered($query, true),
                         'payout' => $this->whereSelfDelivered($query, false),
-                        default => $query,
-                    }),
-                SelectFilter::make('collection_status')
-                    ->label('Received or owed')
-                    ->options(['received' => self::RECEIVED, 'owed' => 'Owed'])
-                    ->query(fn (Builder $query, array $data): Builder => match ($data['value'] ?? null) {
-                        'owed' => $this->sellerOwesFromBalance() ? $this->whereSelfDelivered($query, true) : $query->whereRaw('1 = 0'),
-                        'received' => $this->sellerOwesFromBalance() ? $this->whereSelfDelivered($query, false) : $query,
                         default => $query,
                     }),
             ])
@@ -153,22 +132,19 @@ class CommissionRelationManager extends RelationManager
     }
 
     /**
-     * The journal's net commission for the picked dates, whatever the other filters show.
+     * The journal's net commission for the picked dates, whatever the other filters show, split into received and
+     * owed (owed never above what the seller's balance is below zero).
      */
     private function footer(): View
     {
         [$from, $to] = DateRangeFilter::resolve($this->getTableFilterState(DateRangeFilter::NAME));
-        $net = app(SellerMoneyService::class)->periodFigures($this->sellerId(), $from, $to)['commission_net'];
+        $figures = app(SellerMoneyService::class)->periodFigures($this->sellerId(), $from, $to);
 
         return view('filament.admin.resources.seller-profiles._commission-footer', [
             'label' => 'Net commission in range ('.DateRangeFilter::label($from, $to).', all rows)',
-            'amount' => Money::taka($net),
+            'amount' => Money::taka($figures['commission_net']),
+            'split' => 'Received '.Money::taka($figures['commission_received']).' · Owed '.Money::taka($figures['commission_owed']),
         ]);
-    }
-
-    private function sellerOwesFromBalance(): bool
-    {
-        return $this->sellerOwesFromBalance ??= app(SellerMoneyService::class)->summary($this->sellerId())['they_owe_us']['from_balance'] > 0;
     }
 
     private function sellerId(): int
