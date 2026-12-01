@@ -129,10 +129,10 @@ class MixMatchOffer extends Model
         if ($this->scope === self::SCOPE_CATEGORY) {
             return $query
                 ->where('category_id', $this->category_id)
-                ->whereNotIn('id', $this->productRules()->where('mode', 'exclude')->select('product_id'));
+                ->whereNotIn('id', $this->productRules()->where('mode', MixMatchOfferProduct::MODE_EXCLUDE)->select('product_id'));
         }
 
-        return $query->whereIn('id', $this->productRules()->where('mode', 'include')->select('product_id'));
+        return $query->whereIn('id', $this->productRules()->where('mode', MixMatchOfferProduct::MODE_INCLUDE)->select('product_id'));
     }
 
     public function maxPercent(): float

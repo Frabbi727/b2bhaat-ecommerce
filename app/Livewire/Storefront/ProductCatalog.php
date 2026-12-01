@@ -592,8 +592,10 @@ class ProductCatalog extends Component
             ->with(['seller.sellerProfile', 'category', 'tiers'])
             ->orderBy('reviewed_at')
             ->orderBy('id')
+            ->get()
+            ->filter(fn (MixMatchOffer $offer): bool => $offer->eligibleProductQuery()->listable()->exists())
             ->take(3)
-            ->get();
+            ->values();
     }
 
     /**

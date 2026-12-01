@@ -6,6 +6,7 @@ namespace App\Livewire\Storefront;
 
 use App\Models\FlashSale;
 use App\Services\Promotions\FlashSalePricing;
+use App\Services\Promotions\MixMatchPricing;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
 
@@ -41,6 +42,7 @@ class FlashSaleIndex extends Component
         $pricing = app(FlashSalePricing::class);
         $allLiveProducts = $liveSales->pluck('products')->flatten();
         $dealStock = $pricing->dealStockFor($allLiveProducts);
+        app(MixMatchPricing::class)->primeFor($allLiveProducts);
 
         return view('livewire.storefront.flash-sale-index', [
             'liveSales' => $liveSales,

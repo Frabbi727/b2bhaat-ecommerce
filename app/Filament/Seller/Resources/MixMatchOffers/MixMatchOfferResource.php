@@ -211,10 +211,10 @@ class MixMatchOfferResource extends Resource
                             ->label('Units sold')
                             ->state(fn (MixMatchOffer $record): int => static::performance($record)['units']),
                         TextEntry::make('discount')
-                            ->label('Discount given')
+                            ->label('Discount given (before returns)')
                             ->state(fn (MixMatchOffer $record): string => Money::taka(static::performance($record)['discount'])),
                         TextEntry::make('net_sales')
-                            ->label('Net sales')
+                            ->label('Sales (before returns)')
                             ->state(fn (MixMatchOffer $record): string => Money::taka(static::performance($record)['net_sales'])),
                         TextEntry::make('returned_units')
                             ->label('Units returned')
@@ -399,7 +399,7 @@ class MixMatchOfferResource extends Resource
         $products = app(MixMatchOfferService::class)
             ->eligibleProducts((int) auth()->id(), (string) $scope, $categoryId, $productIds)
             ->sellable()
-            ->with('prices.salesChannel')
+            ->with(['prices.salesChannel', 'retailPrice', 'wholesalePrice'])
             ->orderBy('title')
             ->limit(5)
             ->get();
@@ -410,7 +410,7 @@ class MixMatchOfferResource extends Resource
 
         $pricing = app(MixMatchPricing::class);
         $rows = $products->map(function (Product $product) use ($tiers, $pricing): string {
-            $base = (float) ($product->retailPrice?->unit_price ?? $product->regular_price ?? 0);
+            $base = (float) ($product->retailPrice?->unit_price ?? $product->wholesalePrice?->unit_price ?? $product->regular_price ?? 0);
             $steps = $tiers
                 ->map(fn (array $tier): string => e((int) $tier['min_quantity'].'+ pcs: '.Money::taka($pricing->discountedPrice($base, (float) $tier['discount_percent']))))
                 ->implode(' &middot; ');

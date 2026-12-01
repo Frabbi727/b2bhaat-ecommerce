@@ -19,6 +19,7 @@ use App\Models\OrderStatus;
 use App\Models\PaymentMethod;
 use App\Models\PaymentStatus;
 use App\Models\Product;
+use App\Models\ProductPrice;
 use App\Models\Role;
 use App\Models\SalesChannel;
 use App\Models\SellerProfile;
@@ -335,5 +336,30 @@ class SellerMixMatchOffersTest extends TestCase
         $offer = MixMatchOffer::firstOrFail();
         $this->assertSame(MixMatchOffer::SCOPE_PRODUCTS, $offer->scope);
         $this->assertSame([$mine->id], $offer->productRules->pluck('product_id')->all());
+    }
+
+    public function test_preview_uses_the_lowest_wholesale_bracket_for_a_wholesale_only_product(): void
+    {
+        $product = $this->makeProduct($this->seller, 'bulk-shirt');
+        $product->update(['sales_channel_id' => SalesChannel::where('slug', SalesChannel::WHOLESALE)->firstOrFail()->id]);
+        foreach ([[50, 110], [100, 95]] as [$minimum, $price]) {
+            ProductPrice::create([
+                'product_id' => $product->id,
+                'sales_channel_id' => SalesChannel::where('slug', SalesChannel::WHOLESALE)->firstOrFail()->id,
+                'min_quantity' => $minimum,
+                'unit_price' => $price,
+            ]);
+        }
+
+        Livewire::test(CreateMixMatchOffer::class)
+            ->fillForm([
+                'name' => 'Bulk',
+                'scope' => MixMatchOffer::SCOPE_PRODUCTS,
+                'included_product_ids' => [$product->id],
+                'tiers' => [['min_quantity' => 3, 'discount_percent' => 10]],
+            ])
+            ->assertSee('bulk-shirt')
+            ->assertSee('৳110.00')
+            ->assertSee('৳99.00');
     }
 }

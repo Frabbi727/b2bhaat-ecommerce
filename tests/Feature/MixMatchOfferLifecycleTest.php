@@ -6,8 +6,11 @@ namespace Tests\Feature;
 
 use App\Enums\MixMatchApprovalStatus;
 use App\Exceptions\MixMatchOfferException;
+use App\Filament\Admin\Resources\MixMatchOffers\MixMatchOfferResource as AdminMixMatchOfferResource;
+use App\Filament\Seller\Resources\MixMatchOffers\MixMatchOfferResource as SellerMixMatchOfferResource;
 use App\Models\Category;
 use App\Models\MixMatchOffer;
+use App\Models\MixMatchOfferTier;
 use App\Models\Product;
 use App\Models\Role;
 use App\Models\SalesChannel;
@@ -207,6 +210,42 @@ class MixMatchOfferLifecycleTest extends TestCase
         $this->assertNull($offer->reviewed_at);
         $this->assertSame([3], $offer->tiers->pluck('min_quantity')->all());
         Notification::assertSentTo($this->admin, MixMatchOfferSubmitted::class);
+    }
+
+    public function test_replacing_tiers_writes_audit_rows_for_the_deleted_tiers(): void
+    {
+        $this->makeProduct($this->seller, 'a');
+        $offer = $this->service->save($this->seller, $this->data());
+        $this->service->approve($offer, $this->admin);
+        $oldTierId = $offer->tiers()->firstOrFail()->id;
+
+        $this->service->save($this->seller, $this->data([
+            'tiers' => [['min_quantity' => 3, 'discount_percent' => 7.0]],
+        ]), $offer->fresh());
+
+        $this->assertDatabaseHas('audit_logs', [
+            'auditable_type' => MixMatchOfferTier::class,
+            'auditable_id' => $oldTierId,
+            'action' => 'deleted',
+        ]);
+    }
+
+    public function test_notifications_link_to_the_offer_view_pages(): void
+    {
+        $this->makeProduct($this->seller, 'a');
+        $offer = $this->service->save($this->seller, $this->data());
+
+        $submitted = (new MixMatchOfferSubmitted($offer))->toDatabase($this->admin);
+        $this->assertSame(
+            AdminMixMatchOfferResource::getUrl('view', ['record' => $offer], panel: 'admin'),
+            $submitted['actions'][0]['url'],
+        );
+
+        $decided = (new MixMatchOfferDecided($offer, MixMatchOfferDecided::DECISION_APPROVED))->toDatabase($this->seller);
+        $this->assertSame(
+            SellerMixMatchOfferResource::getUrl('view', ['record' => $offer], panel: 'seller'),
+            $decided['actions'][0]['url'],
+        );
     }
 
     public function test_editing_name_keeps_approval(): void

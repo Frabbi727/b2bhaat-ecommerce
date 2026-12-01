@@ -80,7 +80,7 @@ class MixMatchOfferService
             }
 
             if ($sentBackToPending) {
-                $saved->tiers()->delete();
+                $saved->tiers()->get()->each->delete();
                 foreach ($data['tiers'] as $tier) {
                     $saved->tiers()->create([
                         'min_quantity' => (int) $tier['min_quantity'],
@@ -88,7 +88,7 @@ class MixMatchOfferService
                     ]);
                 }
 
-                $saved->productRules()->delete();
+                $saved->productRules()->get()->each->delete();
                 $mode = $data['scope'] === MixMatchOffer::SCOPE_CATEGORY
                     ? MixMatchOfferProduct::MODE_EXCLUDE
                     : MixMatchOfferProduct::MODE_INCLUDE;

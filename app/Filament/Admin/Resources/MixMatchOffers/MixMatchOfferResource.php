@@ -12,6 +12,7 @@ use App\Filament\Admin\Resources\MixMatchOffers\Pages\ViewMixMatchOffer;
 use App\Filament\Seller\Resources\MixMatchOffers\MixMatchOfferResource as SellerMixMatchOfferResource;
 use App\Models\Category;
 use App\Models\MixMatchOffer;
+use App\Models\MixMatchOfferProduct;
 use App\Models\User;
 use App\Services\Formatting\Money;
 use App\Services\Promotions\MixMatchOfferService;
@@ -144,10 +145,10 @@ class MixMatchOfferResource extends Resource
                             ->label('Units sold')
                             ->state(fn (MixMatchOffer $record): int => static::performance($record)['units']),
                         TextEntry::make('discount')
-                            ->label('Discount given')
+                            ->label('Discount given (before returns)')
                             ->state(fn (MixMatchOffer $record): string => Money::taka(static::performance($record)['discount'])),
                         TextEntry::make('net_sales')
-                            ->label('Net sales')
+                            ->label('Sales (before returns)')
                             ->state(fn (MixMatchOffer $record): string => Money::taka(static::performance($record)['net_sales'])),
                         TextEntry::make('returned_units')
                             ->label('Units returned')
@@ -324,7 +325,7 @@ class MixMatchOfferResource extends Resource
     protected static function scopeSummary(MixMatchOffer $offer): string
     {
         if ($offer->scope === MixMatchOffer::SCOPE_CATEGORY) {
-            $left = $offer->productRules()->where('mode', 'exclude')->count();
+            $left = $offer->productRules()->where('mode', MixMatchOfferProduct::MODE_EXCLUDE)->count();
 
             return 'Category: '.($offer->category?->name ?? '-').($left > 0 ? " ({$left} left out)" : '');
         }

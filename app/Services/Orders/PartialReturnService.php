@@ -15,6 +15,7 @@ use App\Models\ReturnRequestItem;
 use App\Models\StockMovement;
 use App\Models\SubOrder;
 use App\Services\Escrow\EscrowLedgerService;
+use App\Services\Formatting\Money;
 use App\Services\Inventory\StockMovementContext;
 use App\Services\Inventory\StockReservationService;
 use App\Services\Promotions\FlashSaleAllocationService;
@@ -182,6 +183,13 @@ class PartialReturnService
 
         $offerAdjustment = ReturnRequest::offerAdjustmentAmount((float) $lines->sum(fn (ReturnRequestItem $line): float => (float) $line->offer_adjustment));
         $offerNote = $offerAdjustment === null ? '' : ' Bulk discount adjusted '.$offerAdjustment.'.';
+
+        if ($completes) {
+            $givenBack = round((float) $this->approvedReturnLines($subOrder, $returnRequest->id)->sum(fn (ReturnRequestItem $line): float => (float) $line->offer_adjustment), 2);
+            if ($givenBack > 0) {
+                $offerNote .= ' Earlier bulk discount deductions returned +'.Money::taka($givenBack).'.';
+            }
+        }
 
         OrderTrackingLog::create([
             'sub_order_id' => $subOrder->id,

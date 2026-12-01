@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Enums\FlashSaleDiscountType;
 use App\Livewire\Storefront\CartComponent;
 use App\Livewire\Storefront\ProductCatalog;
 use App\Livewire\Storefront\ProductDetail;
 use App\Models\Category;
+use App\Models\FlashSale;
+use App\Models\FlashSaleProduct;
 use App\Models\MixMatchOffer;
 use App\Models\Product;
 use App\Models\ProductPrice;
@@ -149,6 +152,33 @@ class MixMatchStorefrontTest extends TestCase
             ->assertDontSee('Store two: mix any eligible');
     }
 
+    public function test_category_banner_hidden_when_offer_has_no_listable_product(): void
+    {
+        $offer = $this->offer($this->seller, [[10, 5]]);
+        $product = $this->makeProduct($this->seller, 'hidden-nail');
+
+        Livewire::withQueryParams(['category' => $this->category->id])
+            ->test(ProductCatalog::class)
+            ->assertSee('mix any eligible');
+
+        $offer->productRules()->create(['product_id' => $product->id, 'mode' => 'exclude']);
+
+        Livewire::withQueryParams(['category' => $this->category->id])
+            ->test(ProductCatalog::class)
+            ->assertDontSee('mix any eligible');
+    }
+
+    public function test_non_numeric_offer_query_is_ignored(): void
+    {
+        $this->makeProduct($this->seller, 'plain-nail');
+
+        $this->get('/?offer=abc')->assertOk();
+
+        Livewire::withQueryParams(['offer' => 'abc'])
+            ->test(ProductCatalog::class)
+            ->assertSee('plain-nail');
+    }
+
     public function test_product_page_shows_tier_table(): void
     {
         $offer = $this->offer($this->seller, [[10, 5], [20, 10]]);
@@ -253,6 +283,25 @@ class MixMatchStorefrontTest extends TestCase
             ->assertSee('Top discount unlocked: 10% off')
             ->assertDontSee('more to get')
             ->assertSee('You save ৳200.00');
+    }
+
+    public function test_cart_hides_percent_in_quantity_line_when_every_line_kept_a_lower_flash_price(): void
+    {
+        $this->offer($this->seller, [[10, 5], [20, 10]]);
+        $product = $this->makeProduct($this->seller, 'flash-nails', retailPrice: 100);
+        FlashSaleProduct::factory()->create([
+            'flash_sale_id' => FlashSale::factory()->live()->create()->id,
+            'product_id' => $product->id,
+            'discount_type' => FlashSaleDiscountType::Percentage,
+            'discount_value' => 20,
+        ]);
+        app(CartSessionService::class)->addItem($product->id, null, SalesChannel::RETAIL, 20);
+
+        Livewire::test(CartComponent::class)
+            ->assertSee('20 eligible units')
+            ->assertDontSee('20 eligible units ·');
+
+        $this->assertSame(0.0, (float) app(CartSessionService::class)->offerGroups()[0]['saving']);
     }
 
     public function test_listing_query_count_unchanged_by_badges(): void

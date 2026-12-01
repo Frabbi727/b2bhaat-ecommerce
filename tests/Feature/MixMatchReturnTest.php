@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Filament\Admin\Resources\ReturnRequests\Pages\ListReturnRequests;
 use App\Filament\Seller\Resources\ReturnRequests\Pages\ViewReturnRequest;
 use App\Livewire\Storefront\OrderTracking;
 use App\Models\Accounting\AccountingJournalLine;
@@ -245,6 +246,30 @@ class MixMatchReturnTest extends TestCase
         $this->assertEqualsWithDelta($heldBefore - 1620.00, $this->heldBalance(), 0.001, 'Seller gives back everything less commission');
         $this->assertEqualsWithDelta(0.00, app(EscrowLedgerService::class)->heldAmountFor($parcel), 0.001);
         $this->assertBooksBalance();
+    }
+
+    public function test_completing_return_explains_earlier_deductions_given_back(): void
+    {
+        [$parcel, [$first, $second]] = $this->twentyUnitParcel();
+        $this->returnItems($parcel, [$first->id => 5]);
+        $this->assertStringNotContainsString('Earlier bulk discount', (string) OrderTrackingLog::where('sub_order_id', $parcel->id)->latest('id')->value('description'));
+
+        $this->returnItems($parcel, [$first->id => 5, $second->id => 10]);
+
+        $this->assertStringEndsWith(' Earlier bulk discount deductions returned +৳75.00.', (string) OrderTrackingLog::where('sub_order_id', $parcel->id)->latest('id')->value('description'));
+    }
+
+    public function test_admin_returns_table_shows_the_offer_adjustment(): void
+    {
+        [$parcel, [$first]] = $this->twentyUnitParcel();
+        $request = $this->returnItems($parcel, [$first->id => 5]);
+
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+        $this->actingAs(User::where('email', 'admin@b2bhaat.com')->firstOrFail());
+
+        Livewire::test(ListReturnRequests::class)
+            ->assertCanSeeTableRecords([$request])
+            ->assertTableColumnStateSet('offer_adjustment', '−৳75.00', $request);
     }
 
     public function test_refund_floored_at_zero_when_lost_discount_exceeds_refund(): void
