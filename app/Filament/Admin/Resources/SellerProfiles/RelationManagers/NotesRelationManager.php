@@ -10,7 +10,6 @@ use App\Models\SellerProfile;
 use App\Models\SellerSuspensionEvent;
 use App\Models\User;
 use App\Services\Formatting\DisplayDate;
-use Closure;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
@@ -18,6 +17,7 @@ use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -28,8 +28,9 @@ use Illuminate\Support\Facades\DB;
  * are spread so they never collide:
  * a note keeps 3 × its id, a suspension is 3 × event id + 1 and its restore 3 × event id + 2.
  *
- * A log row is shown only when no system note of the same kind exists at or before its time; from the day the
- * services started writing notes, every suspension and restore has its own note, so nothing shows twice.
+ * A log row is shown only when it is older than the seller's first system note of the same kind (less a minute, as
+ * the service writes the log row just before the note); from then on every suspension and restore has its own
+ * note, so nothing shows twice.
  */
 class NotesRelationManager extends RelationManager
 {
@@ -48,6 +49,8 @@ class NotesRelationManager extends RelationManager
     private const SOURCE_NOTE = 'note';
 
     private const SOURCE_LOG = 'suspension_log';
+
+    private const NOTE_LAG_SECONDS = 60;
 
     protected static string $relationship = 'adminNotes';
 
@@ -120,6 +123,7 @@ class NotesRelationManager extends RelationManager
     private function noteRows(): Builder
     {
         $sellerId = $this->sellerId();
+        $cutoffs = $this->logCutoffs($sellerId);
 
         $notes = DB::table('seller_admin_notes')
             ->where('seller_id', $sellerId)
@@ -127,13 +131,13 @@ class NotesRelationManager extends RelationManager
 
         $suspended = DB::table('seller_suspension_events as events')
             ->where('events.seller_id', $sellerId)
-            ->whereNotExists($this->laterNoteOfKind(SellerAdminNote::KIND_SUSPENDED, 'events.suspended_at'))
+            ->when($cutoffs[SellerAdminNote::KIND_SUSPENDED] ?? null, fn (QueryBuilder $query, string $cutoff): QueryBuilder => $query->where('events.suspended_at', '<', $cutoff))
             ->selectRaw("events.id * 3 + 1 as id, events.seller_id, events.action_by_user_id as author_id, '".SellerAdminNote::KIND_SUSPENDED."' as kind, COALESCE(events.reason, 'No reason recorded') as body, events.suspended_at as created_at, '".self::SOURCE_LOG."' as source, events.trigger_type");
 
         $restored = DB::table('seller_suspension_events as events')
             ->where('events.seller_id', $sellerId)
             ->whereNotNull('events.restored_at')
-            ->whereNotExists($this->laterNoteOfKind(SellerAdminNote::KIND_RESTORED, 'events.restored_at'))
+            ->when($cutoffs[SellerAdminNote::KIND_RESTORED] ?? null, fn (QueryBuilder $query, string $cutoff): QueryBuilder => $query->where('events.restored_at', '<', $cutoff))
             ->selectRaw("events.id * 3 + 2 as id, events.seller_id, NULL as author_id, '".SellerAdminNote::KIND_RESTORED."' as kind, 'Restored (from the suspension log)' as body, events.restored_at as created_at, '".self::SOURCE_LOG."' as source, events.trigger_type");
 
         $notesModel = new SellerAdminNote;
@@ -144,16 +148,22 @@ class NotesRelationManager extends RelationManager
     }
 
     /**
-     * A system note of this kind for the seller at or before the log row's time.
+     * Per kind (suspended / restored), the moment from which the seller's notes cover that kind: the earliest such
+     * note less a minute, because the service writes the log row a moment before the note. Log rows before the
+     * cutoff are shown; with no note of that kind yet, every log row is shown.
+     *
+     * @return array<string, string> kind => UTC timestamp (Y-m-d H:i:s)
      */
-    private function laterNoteOfKind(string $kind, string $momentColumn): Closure
+    private function logCutoffs(int $sellerId): array
     {
-        return fn (QueryBuilder $query): QueryBuilder => $query
-            ->selectRaw('1')
-            ->from('seller_admin_notes as kind_notes')
-            ->whereColumn('kind_notes.seller_id', 'events.seller_id')
-            ->where('kind_notes.kind', $kind)
-            ->whereColumn('kind_notes.created_at', '<=', $momentColumn);
+        return DB::table('seller_admin_notes')
+            ->where('seller_id', $sellerId)
+            ->whereIn('kind', [SellerAdminNote::KIND_SUSPENDED, SellerAdminNote::KIND_RESTORED])
+            ->groupBy('kind')
+            ->selectRaw('kind, MIN(created_at) as first_at')
+            ->pluck('first_at', 'kind')
+            ->map(fn (mixed $firstAt): string => Carbon::parse((string) $firstAt, (string) config('app.timezone'))->subSeconds(self::NOTE_LAG_SECONDS)->toDateTimeString())
+            ->all();
     }
 
     private static function authorOf(SellerAdminNote $record): string

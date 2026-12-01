@@ -329,6 +329,7 @@ class SellerDetailsTabsTest extends TestCase
             ->assertTableActionHidden('markBillPaid', $paid)
             ->assertTableActionHidden('checkSubmittedPayment', $planFee)
             ->assertTableActionVisible('checkSubmittedPayment', $listingPack)
+            ->assertTableActionHidden('markBillPaid', $listingPack)
             ->filterTable('bill_status', 'waiting_check')
             ->assertCanSeeTableRecords([$listingPack])
             ->assertCanNotSeeTableRecords([$planFee, $paid])
@@ -414,6 +415,28 @@ class SellerDetailsTabsTest extends TestCase
             ->set('from', '2026-12-05')
             ->set('to', "2026-12-06' OR 1=1")
             ->assertSee($delivered->journal_number, 'Invalid custom dates fall back to this month');
+    }
+
+    public function test_a_suspension_whose_note_was_written_seconds_later_shows_once(): void
+    {
+        SellerSuspensionEvent::create([
+            'seller_id' => $this->seller->id,
+            'trigger_type' => SellerSuspensionEvent::TRIGGER_ADMIN_MANUAL,
+            'snapshot_active_product_ids' => [],
+            'suspended_at' => Carbon::parse('2026-12-10 08:00:00', 'UTC'),
+            'restored_at' => Carbon::parse('2026-12-12 08:00:00', 'UTC'),
+            'reason' => 'Unpaid plan fee',
+            'action_by_user_id' => $this->admin->id,
+        ]);
+        foreach ([[SellerAdminNote::KIND_SUSPENDED, 'Suspended: Unpaid plan fee', '2026-12-10 08:00:03'], [SellerAdminNote::KIND_RESTORED, 'Restored. 0 products reactivated.', '2026-12-12 08:00:02']] as [$kind, $body, $at]) {
+            SellerAdminNote::create(['seller_id' => $this->seller->id, 'author_id' => $this->admin->id, 'kind' => $kind, 'body' => $body])
+                ->forceFill(['created_at' => Carbon::parse($at, 'UTC')])->saveQuietly();
+        }
+
+        $this->travelTo(Carbon::parse('2026-12-15 12:00:00', 'Asia/Dhaka'));
+        $kinds = $this->tab(NotesRelationManager::class)->instance()->getTableRecords()->pluck('kind')->all();
+
+        $this->assertSame(['restored', 'suspended'], $kinds);
     }
 
     public function test_notes_tab_shows_past_suspensions_and_has_no_delete(): void

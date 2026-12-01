@@ -62,7 +62,7 @@ class SellerDecisionActions
             ->label('Check payment proof')
             ->icon(Heroicon::OutlinedShieldCheck)
             ->color('warning')
-            ->visible(fn (SellerInvoice $record): bool => $record->status === SellerInvoice::STATUS_UNPAID && self::submittedPaymentsForInvoice($record)->isNotEmpty())
+            ->visible(fn (SellerInvoice $record): bool => $record->status === SellerInvoice::STATUS_UNPAID && self::hasPaymentToCheck($record))
             ->modalHeading(fn (SellerInvoice $record): string => 'Check the payment sent for bill #'.$record->invoice_number)
             ->modalDescription(self::PAYMENT_PROOF_DESCRIPTION)
             ->schema(self::paymentProofFields(fn (SellerInvoice $record): Collection => self::submittedPaymentsForInvoice($record)))
@@ -109,7 +109,7 @@ class SellerDecisionActions
             ->label('Mark bill paid')
             ->icon(Heroicon::OutlinedCurrencyBangladeshi)
             ->color('primary')
-            ->visible(fn (SellerInvoice $record): bool => $record->status === SellerInvoice::STATUS_UNPAID)
+            ->visible(fn (SellerInvoice $record): bool => $record->status === SellerInvoice::STATUS_UNPAID && ! self::hasPaymentToCheck($record))
             ->modalHeading(fn (SellerInvoice $record): string => 'Mark bill #'.$record->invoice_number.' paid ('.Money::taka($record->total_amount).')')
             ->modalDescription('The payment must be for the full bill amount.')
             ->schema(self::offlinePaymentFields())
@@ -341,6 +341,19 @@ class SellerDecisionActions
                 ),
             ])
             ->all();
+    }
+
+    /**
+     * Whether the seller sent a payment for this bill that waits for our check. Uses the `has_payment_to_check`
+     * attribute the bills table selects, and queries only when it is missing.
+     */
+    public static function hasPaymentToCheck(SellerInvoice $invoice): bool
+    {
+        if (array_key_exists('has_payment_to_check', $invoice->getAttributes())) {
+            return (bool) $invoice->getAttribute('has_payment_to_check');
+        }
+
+        return self::submittedPaymentsForInvoice($invoice)->isNotEmpty();
     }
 
     /**
