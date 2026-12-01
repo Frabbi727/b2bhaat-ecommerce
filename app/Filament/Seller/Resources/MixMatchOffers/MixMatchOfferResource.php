@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Filament\Seller\Resources\MixMatchOffers;
 
-use App\Enums\MixMatchApprovalStatus;
 use App\Filament\Seller\Resources\MixMatchOffers\Pages\CreateMixMatchOffer;
 use App\Filament\Seller\Resources\MixMatchOffers\Pages\EditMixMatchOffer;
 use App\Filament\Seller\Resources\MixMatchOffers\Pages\ListMixMatchOffers;
@@ -15,7 +14,7 @@ use App\Models\Product;
 use App\Services\Formatting\Money;
 use App\Services\Promotions\MixMatchOfferService;
 use App\Services\Promotions\MixMatchPerformance;
-use App\Services\Promotions\MixMatchPricing;
+use App\Services\Promotions\MixMatchPreview;
 use BackedEnum;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
@@ -29,6 +28,8 @@ use Filament\Forms\Components\Toggle;
 use Filament\Forms\Components\ToggleButtons;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Resources\Resource;
+use Filament\Schemas\Components\Grid;
+use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
@@ -75,102 +76,140 @@ class MixMatchOfferResource extends Resource
     {
         return $schema
             ->components([
-                Section::make('The offer')
-                    ->description('Buyers get a bigger discount the more they buy from the products you choose. Our team approves each offer before it starts.')
-                    ->schema([
-                        TextInput::make('name')
-                            ->label('Offer name')
-                            ->placeholder('e.g. Buy more shirts, save more')
-                            ->required()
-                            ->maxLength(120),
-                        Textarea::make('description')
-                            ->label('Short note (optional)')
-                            ->rows(2)
-                            ->maxLength(500),
-                    ]),
+                Placeholder::make('status_banner')
+                    ->hiddenLabel()
+                    ->visible(fn (?MixMatchOffer $record): bool => $record !== null)
+                    ->content(fn (?MixMatchOffer $record): HtmlString => $record === null
+                        ? new HtmlString('')
+                        : new HtmlString(
+                            '<div class="overflow-hidden rounded-xl border border-gray-200 dark:border-white/10">'
+                            .view('filament.seller.partials.status-banner', [
+                                'summary' => app(MixMatchPreview::class)->sellerBannerSummary($record),
+                            ])->render()
+                            .'</div>'
+                        ))
+                    ->columnSpanFull(),
 
-                Section::make('Which products')
+                Grid::make(['default' => 1, 'xl' => 12])
+                    ->columnSpanFull()
                     ->schema([
-                        ToggleButtons::make('scope')
-                            ->label('The offer covers')
-                            ->options([
-                                MixMatchOffer::SCOPE_CATEGORY => 'A whole category',
-                                MixMatchOffer::SCOPE_PRODUCTS => 'Products I pick',
-                            ])
-                            ->default(MixMatchOffer::SCOPE_CATEGORY)
-                            ->inline()
-                            ->live()
-                            ->required(),
-                        Select::make('category_id')
-                            ->label('Category')
-                            ->helperText('Your products in this category are included.')
-                            ->options(fn (): array => Category::query()->where('is_active', true)->orderBy('name')->pluck('name', 'id')->all())
-                            ->searchable()
-                            ->live()
-                            ->visible(fn (Get $get): bool => $get('scope') === MixMatchOffer::SCOPE_CATEGORY)
-                            ->required(fn (Get $get): bool => $get('scope') === MixMatchOffer::SCOPE_CATEGORY),
-                        static::productSelect('excluded_product_ids')
-                            ->label('Leave out these products (optional)')
-                            ->visible(fn (Get $get): bool => $get('scope') === MixMatchOffer::SCOPE_CATEGORY),
-                        static::productSelect('included_product_ids')
-                            ->label('Products in the offer')
-                            ->visible(fn (Get $get): bool => $get('scope') === MixMatchOffer::SCOPE_PRODUCTS)
-                            ->required(fn (Get $get): bool => $get('scope') === MixMatchOffer::SCOPE_PRODUCTS),
-                    ]),
+                        Group::make([
+                            Section::make('The offer')
+                                ->description('Buyers get a bigger discount the more they buy from the products you choose. Our team approves each offer before it starts.')
+                                ->schema([
+                                    TextInput::make('name')
+                                        ->label('Offer name')
+                                        ->placeholder('e.g. Buy more shirts, save more')
+                                        ->required()
+                                        ->maxLength(120)
+                                        ->live(onBlur: true),
+                                    Textarea::make('description')
+                                        ->label('Short note for buyers (optional)')
+                                        ->placeholder('e.g. Mix any colour or size in this category to unlock bulk savings.')
+                                        ->rows(2)
+                                        ->maxLength(500)
+                                        ->live(onBlur: true),
+                                ]),
 
-                Section::make('Discounts')
-                    ->description('The discount applies to everything the buyer adds from this offer. Each step needs a higher quantity and a higher percentage.')
-                    ->schema([
-                        Repeater::make('tiers')
-                            ->label('Discount steps')
-                            ->schema([
-                                TextInput::make('min_quantity')
-                                    ->label('When buyer has at least (pcs)')
-                                    ->numeric()
-                                    ->integer()
-                                    ->minValue(1)
-                                    ->required()
-                                    ->live(onBlur: true),
-                                TextInput::make('discount_percent')
-                                    ->label('Discount (%)')
-                                    ->numeric()
-                                    ->minValue(0.01)
-                                    ->maxValue(MixMatchOfferService::MAX_PERCENT)
-                                    ->suffix('%')
-                                    ->required()
-                                    ->live(onBlur: true),
-                            ])
-                            ->columns(2)
-                            ->minItems(1)
-                            ->defaultItems(1)
-                            ->addActionLabel('Add another step')
-                            ->reorderable(false)
-                            ->live(),
-                    ]),
+                            Section::make('Which products')
+                                ->description('Pick a whole category or choose individual products. Only your active, approved products are included.')
+                                ->schema([
+                                    ToggleButtons::make('scope')
+                                        ->label('The offer covers')
+                                        ->options([
+                                            MixMatchOffer::SCOPE_CATEGORY => 'A whole category',
+                                            MixMatchOffer::SCOPE_PRODUCTS => 'Products I pick',
+                                        ])
+                                        ->default(MixMatchOffer::SCOPE_CATEGORY)
+                                        ->inline()
+                                        ->live()
+                                        ->required(),
+                                    Select::make('category_id')
+                                        ->label('Category')
+                                        ->helperText('All of your active, approved products in this category are included.')
+                                        ->options(fn (): array => Category::query()->where('is_active', true)->orderBy('name')->pluck('name', 'id')->all())
+                                        ->searchable()
+                                        ->live()
+                                        ->visible(fn (Get $get): bool => $get('scope') === MixMatchOffer::SCOPE_CATEGORY)
+                                        ->required(fn (Get $get): bool => $get('scope') === MixMatchOffer::SCOPE_CATEGORY),
+                                    static::productSelect('excluded_product_ids')
+                                        ->label('Leave out these products (optional)')
+                                        ->helperText('Any product you pick here will keep its normal price.')
+                                        ->live()
+                                        ->visible(fn (Get $get): bool => $get('scope') === MixMatchOffer::SCOPE_CATEGORY),
+                                    static::productSelect('included_product_ids')
+                                        ->label('Products in the offer')
+                                        ->helperText('Buyers can mix any combination of these products to reach the quantity steps.')
+                                        ->live()
+                                        ->visible(fn (Get $get): bool => $get('scope') === MixMatchOffer::SCOPE_PRODUCTS)
+                                        ->required(fn (Get $get): bool => $get('scope') === MixMatchOffer::SCOPE_PRODUCTS),
+                                ]),
 
-                Section::make('When')
-                    ->schema([
-                        DateTimePicker::make('starts_at')
-                            ->label('Starts')
-                            ->seconds(false)
-                            ->default(now())
-                            ->required(),
-                        DateTimePicker::make('ends_at')
-                            ->label('Ends (leave empty to run until you stop it)')
-                            ->seconds(false)
-                            ->after('starts_at'),
-                        Toggle::make('is_active')
-                            ->label('Offer is on')
-                            ->helperText('Switch off to pause the offer at any time.')
-                            ->default(true),
-                    ])
-                    ->columns(2),
+                            Section::make('Discount steps')
+                                ->description('The discount applies to every unit the buyer adds from this offer. Each step needs a higher quantity and a higher percentage.')
+                                ->schema([
+                                    Repeater::make('tiers')
+                                        ->label('Steps')
+                                        ->schema([
+                                            TextInput::make('min_quantity')
+                                                ->label('When buyer has at least (pcs)')
+                                                ->numeric()
+                                                ->integer()
+                                                ->minValue(1)
+                                                ->required()
+                                                ->live(onBlur: true),
+                                            TextInput::make('discount_percent')
+                                                ->label('Discount (%)')
+                                                ->numeric()
+                                                ->minValue(0.01)
+                                                ->maxValue(MixMatchOfferService::MAX_PERCENT)
+                                                ->suffix('%')
+                                                ->required()
+                                                ->live(onBlur: true),
+                                        ])
+                                        ->columns(2)
+                                        ->minItems(1)
+                                        ->defaultItems(1)
+                                        ->addActionLabel('Add another step')
+                                        ->reorderable(false)
+                                        ->live(),
+                                ]),
 
-                Section::make('Preview')
-                    ->schema([
-                        Placeholder::make('preview')
-                            ->hiddenLabel()
-                            ->content(fn (Get $get): HtmlString => static::previewHtml($get)),
+                            Section::make('When & visibility')
+                                ->schema([
+                                    DateTimePicker::make('starts_at')
+                                        ->label('Starts')
+                                        ->seconds(false)
+                                        ->default(now())
+                                        ->live(onBlur: true)
+                                        ->required(),
+                                    DateTimePicker::make('ends_at')
+                                        ->label('Ends (optional)')
+                                        ->helperText('Leave empty to run until you switch it off.')
+                                        ->seconds(false)
+                                        ->live(onBlur: true)
+                                        ->after('starts_at'),
+                                    Toggle::make('is_active')
+                                        ->label('Offer is on')
+                                        ->helperText('Switch off to pause the offer right away without losing approval.')
+                                        ->default(true)
+                                        ->live()
+                                        ->columnSpanFull(),
+                                ])
+                                ->columns(2),
+                        ])->columnSpan(['default' => 1, 'xl' => 7]),
+
+                        Group::make([
+                            Section::make('Live preview')
+                                ->description('Exact taka (৳) prices and savings buyers will see.')
+                                ->schema([
+                                    Placeholder::make('preview')
+                                        ->hiddenLabel()
+                                        ->content(fn (Get $get): HtmlString => static::previewHtml($get)),
+                                ]),
+                        ])
+                            ->columnSpan(['default' => 1, 'xl' => 5])
+                            ->extraAttributes(['class' => 'xl:sticky xl:top-20 xl:self-start']),
                     ]),
             ]);
     }
@@ -179,27 +218,16 @@ class MixMatchOfferResource extends Resource
     {
         return $schema
             ->components([
-                Section::make('Offer')
-                    ->schema([
-                        TextEntry::make('name'),
-                        TextEntry::make('status')
-                            ->badge()
-                            ->state(fn (MixMatchOffer $record): string => static::statusLabel($record))
-                            ->color(fn (string $state): string => static::statusColor($state)),
-                        TextEntry::make('description')->placeholder('-'),
-                        TextEntry::make('tiers_summary')
-                            ->label('Discount steps')
-                            ->state(fn (MixMatchOffer $record): string => static::tiersSummary($record)),
-                        TextEntry::make('starts_at')->label('Starts')->dateTime('d M Y, g:i A'),
-                        TextEntry::make('ends_at')->label('Ends')->dateTime('d M Y, g:i A')->placeholder('Runs until you stop it'),
-                        TextEntry::make('rejection_reason')
-                            ->label('Why it was not approved')
-                            ->visible(fn (MixMatchOffer $record): bool => $record->approval_status === MixMatchApprovalStatus::Rejected && filled($record->rejection_reason)),
-                        TextEntry::make('suspension_reason')
-                            ->label('Why it was suspended')
-                            ->visible(fn (MixMatchOffer $record): bool => $record->suspended_at !== null && filled($record->suspension_reason)),
-                    ])
-                    ->columns(2),
+                TextEntry::make('status_banner')
+                    ->hiddenLabel()
+                    ->state(fn (MixMatchOffer $record): HtmlString => new HtmlString(
+                        '<div class="overflow-hidden rounded-xl border border-gray-200 dark:border-white/10">'
+                        .view('filament.seller.partials.status-banner', [
+                            'summary' => app(MixMatchPreview::class)->sellerBannerSummary($record),
+                        ])->render()
+                        .'</div>'
+                    ))
+                    ->columnSpanFull(),
 
                 Section::make('How it is doing')
                     ->description('Cancelled orders are not counted.')
@@ -218,9 +246,24 @@ class MixMatchOfferResource extends Resource
                             ->state(fn (MixMatchOffer $record): string => Money::taka(static::performance($record)['net_sales'])),
                         TextEntry::make('returned_units')
                             ->label('Units returned')
-                            ->state(fn (MixMatchOffer $record): int => static::performance($record)['returned_units']),
+                            ->state(fn (MixMatchOffer $record): int => static::performance($record)['returned_units'])
+                            ->color(fn (MixMatchOffer $record): ?string => static::performance($record)['returned_units'] > 0 ? 'warning' : null),
                     ])
-                    ->columns(['default' => 2, 'md' => 5]),
+                    ->columns(['default' => 2, 'md' => 5])
+                    ->columnSpanFull(),
+
+                Section::make('Offer details & price breakdown')
+                    ->description('Exact taka (৳) prices and savings per product.')
+                    ->schema([
+                        TextEntry::make('offer_preview')
+                            ->hiddenLabel()
+                            ->state(fn (MixMatchOffer $record): HtmlString => new HtmlString(
+                                view('filament.mix-match.offer-preview', [
+                                    'preview' => app(MixMatchPreview::class)->fromRecord($record),
+                                ])->render()
+                            )),
+                    ])
+                    ->columnSpanFull(),
             ]);
     }
 
@@ -265,38 +308,12 @@ class MixMatchOfferResource extends Resource
 
     public static function statusLabel(MixMatchOffer $offer): string
     {
-        if ($offer->approval_status === MixMatchApprovalStatus::Pending) {
-            return 'Pending';
-        }
-
-        if ($offer->approval_status === MixMatchApprovalStatus::Rejected) {
-            return 'Rejected';
-        }
-
-        if ($offer->suspended_at !== null) {
-            return 'Suspended';
-        }
-
-        if ($offer->ends_at !== null && $offer->ends_at->lte(now())) {
-            return 'Ended';
-        }
-
-        if (! $offer->is_active) {
-            return 'Approved';
-        }
-
-        return $offer->starts_at !== null && $offer->starts_at->gt(now()) ? 'Scheduled' : 'Live';
+        return MixMatchPreview::statusLabel($offer);
     }
 
     public static function statusColor(string $label): string
     {
-        return match ($label) {
-            'Live' => 'success',
-            'Pending' => 'warning',
-            'Rejected', 'Suspended' => 'danger',
-            'Scheduled' => 'info',
-            default => 'gray',
-        };
+        return MixMatchPreview::statusColor($label);
     }
 
     /**
@@ -380,45 +397,22 @@ class MixMatchOfferResource extends Resource
 
     protected static function previewHtml(Get $get): HtmlString
     {
-        $scope = $get('scope');
-        $isCategory = $scope === MixMatchOffer::SCOPE_CATEGORY;
-        $categoryId = $isCategory && filled($get('category_id')) ? (int) $get('category_id') : null;
-        $productIds = array_values(array_map('intval', (array) ($isCategory ? $get('excluded_product_ids') : $get('included_product_ids'))));
+        $preview = app(MixMatchPreview::class)->fromForm((int) auth()->id(), [
+            'name' => $get('name'),
+            'description' => $get('description'),
+            'scope' => $get('scope'),
+            'category_id' => $get('category_id'),
+            'excluded_product_ids' => $get('excluded_product_ids'),
+            'included_product_ids' => $get('included_product_ids'),
+            'tiers' => $get('tiers'),
+            'starts_at' => $get('starts_at'),
+            'ends_at' => $get('ends_at'),
+            'is_active' => $get('is_active'),
+        ]);
 
-        $tiers = collect((array) $get('tiers'))
-            ->filter(fn ($tier): bool => is_array($tier) && is_numeric($tier['min_quantity'] ?? null) && is_numeric($tier['discount_percent'] ?? null))
-            ->values();
-
-        if (! in_array($scope, [MixMatchOffer::SCOPE_CATEGORY, MixMatchOffer::SCOPE_PRODUCTS], true)
-            || ($isCategory && $categoryId === null)
-            || (! $isCategory && $productIds === [])
-            || $tiers->isEmpty()) {
-            return new HtmlString('<span class="text-sm text-gray-500 dark:text-gray-400">Choose the products and add a discount step to see example prices.</span>');
-        }
-
-        $products = app(MixMatchOfferService::class)
-            ->eligibleProducts((int) auth()->id(), (string) $scope, $categoryId, $productIds)
-            ->sellable()
-            ->with(['prices.salesChannel', 'retailPrice', 'wholesalePrice'])
-            ->orderBy('title')
-            ->limit(5)
-            ->get();
-
-        if ($products->isEmpty()) {
-            return new HtmlString('<span class="text-sm text-danger-600 dark:text-danger-400">None of your products that buyers can currently buy match this yet.</span>');
-        }
-
-        $pricing = app(MixMatchPricing::class);
-        $rows = $products->map(function (Product $product) use ($tiers, $pricing): string {
-            $base = (float) ($product->retailPrice?->unit_price ?? $product->wholesalePrice?->unit_price ?? $product->regular_price ?? 0);
-            $steps = $tiers
-                ->map(fn (array $tier): string => e((int) $tier['min_quantity'].'+ pcs: '.Money::taka($pricing->discountedPrice($base, (float) $tier['discount_percent']))))
-                ->implode(' &middot; ');
-
-            return '<li><span class="font-semibold">'.e($product->title).'</span> ('.e(Money::taka($base)).') &rarr; '.$steps.'</li>';
-        })->implode('');
-
-        return new HtmlString('<ul class="space-y-1 text-sm">'.$rows.'</ul><p class="mt-2 text-xs text-gray-500 dark:text-gray-400">Examples use the shop price of the first 5 products.</p>');
+        return new HtmlString(
+            view('filament.mix-match.offer-preview', ['preview' => $preview])->render()
+        );
     }
 
     protected static function percent(float $value): string

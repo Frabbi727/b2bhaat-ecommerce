@@ -362,4 +362,39 @@ class SellerMixMatchOffersTest extends TestCase
             ->assertSee('৳110.00')
             ->assertSee('৳99.00');
     }
+
+    public function test_edit_and_view_pages_show_status_banner_and_taka_savings_breakdown(): void
+    {
+        $product = $this->makeProduct($this->seller, 'cotton-shirt');
+        ProductPrice::create([
+            'product_id' => $product->id,
+            'sales_channel_id' => SalesChannel::where('slug', SalesChannel::RETAIL)->firstOrFail()->id,
+            'min_quantity' => 1,
+            'unit_price' => 100,
+        ]);
+
+        $offer = MixMatchOffer::factory()
+            ->approved()
+            ->withTiers([[10, 5], [20, 10]])
+            ->create([
+                'seller_id' => $this->seller->id,
+                'category_id' => $this->category->id,
+                'name' => 'Shirt Bundle Deal',
+            ]);
+
+        Livewire::test(EditMixMatchOffer::class, ['record' => $offer->getKey()])
+            ->assertSee('Live on B2B Haat')
+            ->assertSee('10–19 pcs')
+            ->assertSee('20+ pcs')
+            ->assertSee('৳95.00')
+            ->assertSee('৳950.00')
+            ->assertSee('saves ৳50.00');
+
+        Livewire::test(ViewMixMatchOffer::class, ['record' => $offer->getKey()])
+            ->assertSee('Live on B2B Haat')
+            ->assertSee('cotton-shirt')
+            ->assertSee('৳90.00')
+            ->assertSee('৳1,800.00')
+            ->assertSee('saves ৳200.00');
+    }
 }
