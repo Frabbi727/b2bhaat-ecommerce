@@ -132,6 +132,16 @@ class SellerProfile extends Model
         return $this->hasMany(SellerAdminNote::class, 'seller_id', 'user_id')->latest('created_at')->latest('id');
     }
 
+    /**
+     * The seller's parcels (sub-orders); sub-orders point at the seller's user, not at the profile.
+     *
+     * @return HasMany<SubOrder, $this>
+     */
+    public function subOrders(): HasMany
+    {
+        return $this->hasMany(SubOrder::class, 'seller_id', 'user_id');
+    }
+
     public function products(): HasManyThrough
     {
         return $this->hasManyThrough(Product::class, User::class, 'id', 'seller_id', 'user_id', 'id');

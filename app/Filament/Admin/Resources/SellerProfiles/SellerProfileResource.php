@@ -6,6 +6,8 @@ use App\Filament\Admin\Resources\SellerProfiles\Pages\CreateSellerProfile;
 use App\Filament\Admin\Resources\SellerProfiles\Pages\EditSellerProfile;
 use App\Filament\Admin\Resources\SellerProfiles\Pages\ListSellerProfiles;
 use App\Filament\Admin\Resources\SellerProfiles\Pages\ViewSellerProfile;
+use App\Filament\Admin\Resources\SellerProfiles\RelationManagers\CommissionRelationManager;
+use App\Filament\Admin\Resources\SellerProfiles\RelationManagers\OrdersRelationManager;
 use App\Filament\Admin\Resources\SellerProfiles\Schemas\SellerProfileForm;
 use App\Filament\Admin\Resources\SellerProfiles\Tables\SellerProfilesTable;
 use App\Models\SellerProfile;
@@ -56,8 +58,10 @@ class SellerProfileResource extends Resource
 
     public static function getRelations(): array
     {
+        // Tab order: Overview, Orders, Commission, Bills & plan, Payouts, Money history, Notes.
         return [
-            //
+            OrdersRelationManager::class,
+            CommissionRelationManager::class,
         ];
     }
 
