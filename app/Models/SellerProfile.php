@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Models\Traits\Auditable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 
 class SellerProfile extends Model
@@ -119,6 +120,16 @@ class SellerProfile extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    /**
+     * Admin notes about this seller, latest first.
+     *
+     * @return HasMany<SellerAdminNote, $this>
+     */
+    public function adminNotes(): HasMany
+    {
+        return $this->hasMany(SellerAdminNote::class, 'seller_id', 'user_id')->latest('created_at')->latest('id');
     }
 
     public function products(): HasManyThrough
