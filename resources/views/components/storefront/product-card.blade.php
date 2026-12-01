@@ -17,6 +17,7 @@
     $sellsInBothChannels = $product->relationLoaded('salesChannel') && $product->salesChannel?->slug === 'both';
     $productUrl = route('catalog.show', $product->slug);
     $showDealStock = $flash && $remainingUnits !== null;
+    $mixMatchBadge = app(\App\Services\Promotions\MixMatchPricing::class)->badgeFor($product);
     $claimedPercent = $showDealStock && $stockLimit ? (int) round(100 * ($stockLimit - $remainingUnits) / max(1, $stockLimit)) : null;
 @endphp
 
@@ -29,6 +30,12 @@
         @if ($product->discount_percentage)
             <span class="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-rose-600 text-white text-[11px] font-extrabold tabular-nums">
                 -{{ $product->discount_percentage }}%
+            </span>
+        @endif
+
+        @if ($mixMatchBadge)
+            <span class="absolute bottom-2 left-2 max-w-[calc(100%-1rem)] truncate px-2 py-0.5 rounded-md bg-indigo-600 text-white text-[10px] font-bold shadow-sm">
+                {{ $mixMatchBadge }}
             </span>
         @endif
 

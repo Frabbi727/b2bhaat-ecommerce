@@ -17,6 +17,9 @@ class OrderItem extends Model
         'variation_id',
         'sales_channel_id',
         'flash_sale_product_id',
+        'mix_match_offer_id',
+        'mix_match_percent',
+        'mix_match_tiers',
         'unit_price',
         'unit_cost',
         'original_unit_price',
@@ -31,6 +34,8 @@ class OrderItem extends Model
             'unit_price' => 'decimal:2',
             'unit_cost' => 'decimal:2',
             'original_unit_price' => 'decimal:2',
+            'mix_match_percent' => 'decimal:2',
+            'mix_match_tiers' => 'array',
             'quantity' => 'integer',
             'total_price' => 'decimal:2',
             'commission_rate' => 'decimal:2',
@@ -65,5 +70,10 @@ class OrderItem extends Model
     public function flashSaleProduct(): BelongsTo
     {
         return $this->belongsTo(FlashSaleProduct::class);
+    }
+
+    public function mixMatchOffer(): BelongsTo
+    {
+        return $this->belongsTo(MixMatchOffer::class);
     }
 }

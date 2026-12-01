@@ -109,6 +109,7 @@ class CartComponent extends Component
         $appliedCoupon = $cart->getCoupon();
         $discountAmount = $cart->getDiscountAmount();
         $subtotalAfterDiscount = $cart->getSubtotalAfterDiscount();
+        $offerGroups = $cart->offerGroups();
 
         // Same calculation checkout charges: admin zone fees, seller overrides and each seller's free-delivery threshold
         $calculator = app(ShippingCalculatorService::class);
@@ -135,6 +136,9 @@ class CartComponent extends Component
             'appliedCoupon' => $appliedCoupon,
             'discountAmount' => $discountAmount,
             'subtotalAfterDiscount' => $subtotalAfterDiscount,
+            'offerGroups' => $offerGroups,
+            // Same sum as CartSessionService::cartSaving(), from the groups already worked out above
+            'mixMatchSaving' => round(array_sum(array_column($offerGroups, 'saving')), 2),
             // Wholesale lots below their minimum, by product id; checkout refuses them, so say so here first (UX-7)
             'wholesaleShortfalls' => collect($cart->wholesaleMoqViolations())->keyBy('product_id')->all(),
         ]);

@@ -28,6 +28,7 @@ use App\Services\Accounting\AccountResolverService;
 use App\Services\Audit\AuditContext;
 use App\Services\Formatting\DisplayDate;
 use App\Services\Promotions\FlashSalePricing;
+use App\Services\Promotions\MixMatchPricing;
 use App\Services\Sms\Contracts\SmsGatewayInterface;
 use App\Services\Sms\SmsManager;
 use Filament\Schemas\Schema;
@@ -68,6 +69,7 @@ class AppServiceProvider extends ServiceProvider
 
         // One instance per request (and per queued job), so remembered campaign offers never go stale across requests
         $this->app->scoped(FlashSalePricing::class);
+        $this->app->scoped(MixMatchPricing::class);
 
         $this->app->scoped(AuditContext::class);
 

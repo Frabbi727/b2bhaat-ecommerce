@@ -7,6 +7,7 @@ namespace App\Livewire\Storefront;
 use App\Enums\FlashSaleStatus;
 use App\Models\FlashSale;
 use App\Services\Promotions\FlashSalePricing;
+use App\Services\Promotions\MixMatchPricing;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
 
@@ -34,6 +35,8 @@ class FlashSaleShow extends Component
             ->listable()
             ->with(['primaryImage', 'brand', 'prices.salesChannel', 'variations', 'seller.sellerProfile', 'salesChannel'])
             ->get();
+
+        app(MixMatchPricing::class)->primeFor($products);
 
         $dealStock = $effective === FlashSaleStatus::Active
             ? app(FlashSalePricing::class)->dealStockFor($products)

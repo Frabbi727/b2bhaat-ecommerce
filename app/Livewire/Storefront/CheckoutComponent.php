@@ -435,6 +435,9 @@ class CheckoutComponent extends Component
                         'unit_price' => $item['unit_price'],
                         'flash_sale_product_id' => $item['flash_sale_product_id'] ?? null,
                         'original_unit_price' => $item['original_unit_price'] ?? null,
+                        'mix_match_offer_id' => $item['mix_match_offer_id'] ?? null,
+                        'mix_match_percent' => $item['mix_match_percent'] ?? null,
+                        'mix_match_tiers' => $item['mix_match_tiers'] ?? null,
                         'is_quoted' => (bool) ($item['is_quoted'] ?? false),
                         'rfq_id' => $item['rfq_id'] ?? null,
                     ];

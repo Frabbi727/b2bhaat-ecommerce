@@ -26,6 +26,7 @@ class ReturnRequestItem extends Model
         'commission_amount',
         'seller_amount',
         'discount_share',
+        'offer_adjustment',
     ];
 
     /**
@@ -39,6 +40,7 @@ class ReturnRequestItem extends Model
             'commission_amount' => 'decimal:2',
             'seller_amount' => 'decimal:2',
             'discount_share' => 'decimal:2',
+            'offer_adjustment' => 'decimal:2',
         ];
     }
 

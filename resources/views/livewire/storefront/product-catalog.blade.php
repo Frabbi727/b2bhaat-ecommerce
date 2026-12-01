@@ -340,6 +340,8 @@
                 <h2 id="all-products-heading" class="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900">
                     @if ($search)
                         Results for &ldquo;{{ $search }}&rdquo;
+                    @elseif ($selectedOffer)
+                        {{ $selectedOffer->name }}
                     @elseif ($activeCat)
                         {{ $activeCat->name }}
                     @else
@@ -408,9 +410,25 @@
             </div>
         @endif
 
+        <!-- Mix & Match offers in the chosen category: one line per seller offer -->
+        @if ($categoryOffers->isNotEmpty())
+            <div class="mb-4 p-3 sm:p-4 rounded-2xl bg-indigo-50/60 border border-indigo-100 space-y-1.5" role="note" aria-label="Mix & Match offers">
+                @foreach ($categoryOffers as $categoryOffer)
+                    @php $firstTier = $categoryOffer->tiers->first(); @endphp
+                    <a href="{{ route('catalog.index', ['offer' => $categoryOffer->id]) }}" wire:key="category-offer-{{ $categoryOffer->id }}" class="flex items-start gap-2 text-xs sm:text-sm font-semibold text-indigo-900 hover:text-indigo-600 transition">
+                        <span class="shrink-0 mt-px px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold">Mix &amp; Match</span>
+                        <span>{{ $categoryOffer->seller?->sellerProfile?->store_name ?? $categoryOffer->seller?->name }}: mix any eligible {{ $categoryOffer->category?->name }} products — {{ $firstTier->min_quantity }}+ get {{ \App\Services\Promotions\MixMatchPricing::formatPercent($firstTier->discount_percent) }}% off</span>
+                    </a>
+                @endforeach
+            </div>
+        @endif
+
         <!-- Active filters: each one removable on its own -->
         @if ($isFiltering)
             <div class="mb-5 flex flex-wrap items-center gap-2 text-xs">
+                @if ($selectedOffer)
+                    <x-storefront.filter-chip wire:click="$set('offerId', null)">Mix &amp; Match: {{ $selectedOffer->name }}</x-storefront.filter-chip>
+                @endif
                 @if ($search)
                     <x-storefront.filter-chip wire:click="$set('search', '')">Search: {{ $search }}</x-storefront.filter-chip>
                 @endif
@@ -458,7 +476,7 @@
                 </button>
             </div>
         @else
-            <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4" wire:loading.class="opacity-60" wire:target="sort,selectedCategoryId,selectedBrandId,channelFilter,minPrice,maxPrice,onlyFlashSale,inStockOnly,verifiedSupplierOnly,selectCategory,selectBrand,resetFilters,search,gotoPage,nextPage,previousPage">
+            <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4" wire:loading.class="opacity-60" wire:target="sort,offerId,selectedCategoryId,selectedBrandId,channelFilter,minPrice,maxPrice,onlyFlashSale,inStockOnly,verifiedSupplierOnly,selectCategory,selectBrand,resetFilters,search,gotoPage,nextPage,previousPage">
                 @foreach ($products as $item)
                     <x-storefront.product-card
                         :product="$item"

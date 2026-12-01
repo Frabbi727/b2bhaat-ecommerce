@@ -11,6 +11,7 @@ use App\Models\SalesChannel;
 use App\Models\Wishlist;
 use App\Services\Cart\CartSessionService;
 use App\Services\Promotions\FlashSalePricing;
+use App\Services\Promotions\MixMatchPricing;
 use App\Services\Rfq\RfqNotificationService;
 use Exception;
 use Illuminate\Database\Eloquent\Builder;
@@ -292,7 +293,17 @@ class ProductDetail extends Component
 
         $totalUnits = array_sum(array_map('intval', $this->matrixQuantities));
 
-        if ($totalUnits < $moq) {
+        // R3/P13: a product in a live Mix & Match offer may be added below its own MOQ; checkout checks the group
+        $isInOffer = app(MixMatchPricing::class)->offerFor($this->product) !== null;
+
+        if ($isInOffer && $totalUnits < 1) {
+            $this->errorMessage = 'Choose at least 1 unit to add to your cart.';
+            $this->dispatch('toast', message: $this->errorMessage, tone: 'error', cart: false);
+
+            return;
+        }
+
+        if (! $isInOffer && $totalUnits < $moq) {
             $this->errorMessage = "Wholesale bulk order requires at least {$moq} units. You currently selected {$totalUnits}.";
             $this->dispatch('toast', message: $this->errorMessage, tone: 'error', cart: false);
 
@@ -620,6 +631,8 @@ class ProductDetail extends Component
             : collect();
 
         app(FlashSalePricing::class)->primeFor([$this->product, ...$relatedProducts, ...$frequentlyBoughtTogether, ...$recentlyViewed]);
+        $mixMatchPricing = app(MixMatchPricing::class);
+        $mixMatchPricing->primeFor([$this->product, ...$relatedProducts]);
 
         return view('livewire.storefront.product-detail', [
             'isWholesaleUser' => $isWholesaleUser,
@@ -629,6 +642,7 @@ class ProductDetail extends Component
             'wholesalePrice' => $wholesalePrice,
             'wholesaleTiers' => $wholesaleTiers,
             'wholesaleMinimum' => $wholesaleMinimum,
+            'mixMatchOffer' => $mixMatchPricing->offerFor($this->product),
             'totalReviews' => $totalReviews,
             'averageRating' => $averageRating,
             'ratingDistribution' => $ratingDistribution,

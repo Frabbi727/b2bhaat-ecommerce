@@ -57,6 +57,7 @@ class ReturnRequestResource extends Resource
                 TextColumn::make('customer.name')->label('Buyer')->searchable(),
                 TextColumn::make('reason')->formatStateUsing(fn (string $state): string => str_replace('_', ' ', ucfirst($state))),
                 TextColumn::make('items_summary')->label('Items coming back')->state(fn (ReturnRequest $record): string => $record->itemsSummary())->wrap(),
+                TextColumn::make('offer_adjustment')->label('Offer adjustment')->state(fn (ReturnRequest $record): ?string => ReturnRequest::offerAdjustmentAmount($record->offerAdjustmentTotal()))->placeholder('—'),
                 TextColumn::make('requested_action')->label('Wants'),
                 TextColumn::make('description')->label('Buyer says')->wrap()->limit(80),
                 TextColumn::make('status')->badge()->formatStateUsing(fn (string $state): string => match ($state) {

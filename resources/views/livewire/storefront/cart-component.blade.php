@@ -62,11 +62,48 @@
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
             <!-- Left: Cart Items List -->
             <div class="lg:col-span-8 space-y-4">
+                <!-- Mix & Match offers: one block per seller offer, combined units and the next tier -->
+                @foreach ($offerGroups as $group)
+                    @php
+                        $groupPercent = \App\Services\Promotions\MixMatchPricing::formatPercent($group['percent']);
+                        $showsPercent = $group['percent'] > 0 && $group['saving'] > 0;
+                        $groupProgress = $group['next_min_quantity'] ? min(100, (int) round(100 * $group['quantity'] / $group['next_min_quantity'])) : 100;
+                    @endphp
+                    <div wire:key="offer-group-{{ $group['offer_id'] }}-{{ $group['channel'] }}" class="p-3 sm:p-4 rounded-2xl bg-indigo-50/60 border border-indigo-100 space-y-2">
+                        <div class="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+                            <div class="min-w-0">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <span class="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold">Mix &amp; Match</span>
+                                    <span class="text-sm font-bold text-slate-900">{{ $group['name'] }} · {{ $group['seller_name'] }}</span>
+                                    @if ($group['channel'] === 'wholesale')
+                                        <span class="px-1.5 py-0.5 rounded text-[11px] font-bold uppercase tracking-wide bg-emerald-50 text-emerald-700">Wholesale</span>
+                                    @endif
+                                </div>
+                                <p class="mt-0.5 text-xs font-semibold text-slate-700 tabular-nums">{{ $group['quantity'] }} eligible units{{ $showsPercent ? ' · '.$groupPercent.'% off' : '' }}</p>
+                            </div>
+                            <a href="{{ route('catalog.index', ['offer' => $group['offer_id']]) }}" class="shrink-0 text-xs font-bold text-indigo-600 hover:text-indigo-800 hover:underline">See eligible products &rarr;</a>
+                        </div>
+                        <div class="w-full bg-white rounded-full h-2 overflow-hidden" role="meter" aria-label="Units towards the next discount" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ $groupProgress }}">
+                            <div class="h-2 rounded-full transition-all duration-500 {{ $group['next_min_quantity'] ? 'bg-indigo-600' : 'bg-emerald-500' }}" style="width: {{ $groupProgress }}%"></div>
+                        </div>
+                        <p class="text-xs font-semibold {{ $group['next_min_quantity'] ? 'text-indigo-900' : 'text-emerald-700' }}">
+                            @if ($group['next_min_quantity'])
+                                Add {{ $group['units_to_next'] }} more to get {{ \App\Services\Promotions\MixMatchPricing::formatPercent($group['next_percent']) }}% off
+                            @else
+                                Top discount unlocked: {{ $groupPercent }}% off
+                            @endif
+                        </p>
+                    </div>
+                @endforeach
+
                 @php $shortfallShown = []; @endphp
                 @foreach ($items as $item)
                     @php
                         $lineTotal = $item['unit_price'] * $item['quantity'];
                         $flashOriginalPrice = ($item['flash_sale_product_id'] ?? null) && ($item['original_unit_price'] ?? null) > $item['unit_price']
+                            ? (float) $item['original_unit_price']
+                            : null;
+                        $offerOriginalPrice = ($item['mix_match_percent'] ?? null) !== null && ($item['original_unit_price'] ?? null) > $item['unit_price']
                             ? (float) $item['original_unit_price']
                             : null;
                         $isWholesale = $item['sales_channel_slug'] === 'wholesale';
@@ -103,8 +140,8 @@
                                     <span>Sold by <strong class="font-semibold text-slate-700">{{ $item['seller_name'] }}</strong></span>
                                     <span class="text-slate-300" aria-hidden="true">·</span>
                                     <span class="tabular-nums">৳{{ number_format($item['unit_price'], 2) }} each</span>
-                                    @if ($flashOriginalPrice)
-                                        <span class="tabular-nums text-slate-400 line-through">৳{{ number_format($flashOriginalPrice, 2) }}</span>
+                                    @if ($flashOriginalPrice ?? $offerOriginalPrice)
+                                        <span class="tabular-nums text-slate-400 line-through">৳{{ number_format($flashOriginalPrice ?? $offerOriginalPrice, 2) }}</span>
                                     @endif
                                 </div>
 
@@ -257,6 +294,12 @@
                             <div class="flex justify-between text-rose-700 font-semibold">
                                 <span>Flash deal savings (included)</span>
                                 <span class="font-bold tabular-nums">৳{{ number_format($flashSavings, 2) }}</span>
+                            </div>
+                        @endif
+                        @if ($mixMatchSaving > 0)
+                            <div class="flex justify-between text-indigo-700 font-semibold">
+                                <span>Mix &amp; Match (included)</span>
+                                <span class="font-bold tabular-nums">You save ৳{{ number_format($mixMatchSaving, 2) }}</span>
                             </div>
                         @endif
                         @if ($discountAmount > 0)

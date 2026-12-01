@@ -6,6 +6,7 @@ use App\Models\Product;
 use App\Models\SalesChannel;
 use App\Services\Cart\CartSessionService;
 use App\Services\Promotions\FlashSalePricing;
+use App\Services\Promotions\MixMatchPricing;
 use Exception;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Attributes\Layout;
@@ -80,6 +81,7 @@ class CustomerWishlist extends Component
             : collect();
 
         app(FlashSalePricing::class)->primeFor($wishlists->pluck('product')->filter());
+        app(MixMatchPricing::class)->primeFor($wishlists->pluck('product')->filter());
 
         return view('livewire.storefront.customer-wishlist', [
             'wishlists' => $wishlists,
