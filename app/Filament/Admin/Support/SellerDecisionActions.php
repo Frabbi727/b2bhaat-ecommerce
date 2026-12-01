@@ -277,7 +277,7 @@ class SellerDecisionActions
             ->color('warning')
             ->visible(fn (SellerProfile $record): bool => $record->user !== null
                 && (app(SellerPaymentReminder::class)->canSend($record->user) || app(SellerPaymentReminder::class)->isRateLimited($record->user)))
-            ->disabled(fn (SellerProfile $record): bool => ! app(SellerPaymentReminder::class)->canSend($record->user))
+            ->disabled(fn (SellerProfile $record): bool => $record->user === null || ! app(SellerPaymentReminder::class)->canSend($record->user))
             ->tooltip(function (SellerProfile $record): ?string {
                 $reminder = app(SellerPaymentReminder::class);
 

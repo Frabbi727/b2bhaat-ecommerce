@@ -75,6 +75,14 @@ class SellerPaymentReminderTest extends TestCase
         ]);
     }
 
+    private function createBill(string $status, float $amount, string $due): SellerInvoice
+    {
+        $bill = $this->createUnpaidBill($amount, $due);
+        $bill->forceFill(['status' => $status])->save();
+
+        return $bill;
+    }
+
     private function service(): SellerPaymentReminder
     {
         return app(SellerPaymentReminder::class);
@@ -162,6 +170,33 @@ class SellerPaymentReminderTest extends TestCase
         $this->assertStringContainsString('10 Dec 2026', $preview);
         $this->assertStringContainsString('/seller/', $preview);
         $this->assertStringNotContainsString('{', $preview);
+    }
+
+    public function test_a_bill_waiting_for_a_payment_check_is_not_owed(): void
+    {
+        $this->createBill(SellerInvoice::STATUS_PENDING_VERIFICATION, 499.00, '2026-12-10');
+
+        $this->assertFalse($this->service()->canSend($this->seller));
+
+        try {
+            $this->service()->send($this->seller, 'Pay up.', $this->admin);
+            $this->fail('Expected a DomainException.');
+        } catch (DomainException) {
+            Queue::assertNotPushed(SendSmsJob::class);
+        }
+    }
+
+    public function test_the_amount_counts_only_the_unpaid_bill_not_the_one_waiting_for_a_check(): void
+    {
+        $this->createBill(SellerInvoice::STATUS_PENDING_VERIFICATION, 700.00, '2026-12-05');
+        $this->createBill(SellerInvoice::STATUS_UNPAID, 300.00, '2026-12-20');
+
+        $preview = $this->service()->preview($this->seller);
+        $this->assertStringContainsString('BDT 300.00', $preview);
+        $this->assertStringContainsString('20 Dec 2026', $preview);
+
+        $this->service()->send($this->seller, $preview, $this->admin);
+        $this->assertSame('Reminder SMS sent: ৳300.00', SellerAdminNote::sole()->body);
     }
 
     public function test_the_action_sends_the_message_the_admin_edited(): void

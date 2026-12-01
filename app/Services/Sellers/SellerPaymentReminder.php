@@ -56,13 +56,14 @@ class SellerPaymentReminder
     public function preview(User $seller): string
     {
         $summary = $this->money->summary($seller->id);
+        $dueBill = collect($this->unpaidBills($summary))->first();
         $template = SmsTemplate::where('key', self::TEMPLATE_KEY)->where('is_active', true)->value('content_en');
         $text = filled($template) ? $template : self::FALLBACK_TEMPLATE;
 
         $values = [
             'store_name' => (string) ($seller->sellerProfile?->store_name ?? $seller->name),
-            'amount_owed' => number_format((float) $summary['they_owe_us']['total'], 2),
-            'due_date' => $summary['bills'][0]['due'] ?? 'now',
+            'amount_owed' => number_format($this->amountOwed($summary), 2),
+            'due_date' => $dueBill['due'] ?? 'now',
             'billing_url' => SubscriptionBilling::getUrl(panel: 'seller'),
         ];
 
@@ -81,7 +82,7 @@ class SellerPaymentReminder
             throw new DomainException('A reminder cannot be sent to this seller right now.');
         }
 
-        $amount = (float) $this->money->summary($seller->id)['they_owe_us']['total'];
+        $amount = $this->amountOwed($this->money->summary($seller->id));
 
         SendSmsJob::dispatch($phone, $message, self::TEMPLATE_KEY);
 
@@ -92,7 +93,30 @@ class SellerPaymentReminder
     {
         $summary = $this->money->summary($seller->id);
 
-        return (float) $summary['they_owe_us']['total'] > 0 || ! empty($summary['bills']);
+        return $this->amountOwed($summary) > 0 || $this->unpaidBills($summary) !== [];
+    }
+
+    /**
+     * Bills the seller still has to pay: not already counted in their balance, and not waiting for a payment check.
+     *
+     * @param  array<string, mixed>  $summary
+     * @return list<array<string, mixed>>
+     */
+    private function unpaidBills(array $summary): array
+    {
+        return array_values(array_filter($summary['bills'], fn (array $bill): bool => ! $bill['is_waiting_check']));
+    }
+
+    /**
+     * What the seller owes for a reminder: the shortfall in their balance plus unpaid bills outside it.
+     *
+     * @param  array<string, mixed>  $summary
+     */
+    private function amountOwed(array $summary): float
+    {
+        $bills = collect($this->unpaidBills($summary))->reject(fn (array $bill): bool => $bill['in_balance'])->sum('amount');
+
+        return round((float) $summary['they_owe_us']['from_balance'] + (float) $bills, 2);
     }
 
     private function phoneFor(User $seller): ?string
