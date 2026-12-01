@@ -377,7 +377,12 @@ class ProductCatalog extends Component
     {
         $categories = Category::where('is_active', true)->whereNull('parent_id')->with('children')->orderBy('sort_order')->get();
         $brands = Brand::where('is_active', true)->orderBy('name')->get();
-        $featuredSellers = SellerProfile::where('is_approved', true)->with('user')->withCount(['products' => fn ($products) => $products->listable()])->take(4)->get();
+        $featuredSellers = SellerProfile::where('is_approved', true)
+            ->whereHas('products', fn ($products) => $products->listable())
+            ->with('user')
+            ->withCount(['products' => fn ($products) => $products->listable()])
+            ->take(4)
+            ->get();
         $heroBanners = Banner::active()->forPosition('hero_slider')->get();
         $promoStripBanners = Banner::active()->forPosition('promo_strip')->get();
 
