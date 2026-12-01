@@ -2,13 +2,14 @@
 
 namespace App\Filament\Admin\Resources\SellerProfiles\Tables;
 
-use App\Filament\Admin\Pages\SellerMoneyPage;
+use App\Filament\Admin\Resources\SellerProfiles\SellerProfileResource;
 use App\Filament\Admin\Support\ApplicationReviewActions;
 use App\Models\SellerProfile;
 use App\Notifications\Seller\SellerContactChangeDecided;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\EditAction;
+use Filament\Actions\ViewAction;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Notifications\Notification;
 use Filament\Support\Icons\Heroicon;
@@ -26,6 +27,7 @@ class SellerProfilesTable
         return $table
             ->modifyQueryUsing(fn ($query) => $query->with('user')->withCount('products'))
             ->defaultSort('created_at', 'desc')
+            ->recordUrl(fn (SellerProfile $record): string => SellerProfileResource::getUrl($record->isApproved() ? 'view' : 'edit', ['record' => $record]))
             ->columns([
                 TextColumn::make('store_name')
                     ->label('Store')
@@ -98,11 +100,8 @@ class SellerProfilesTable
                 self::reviewContactChange(),
                 ActionGroup::make([
                     ApplicationReviewActions::viewSellerApplication(),
-                    Action::make('money')
-                        ->label('Money')
-                        ->icon(Heroicon::OutlinedBanknotes)
-                        ->color('gray')
-                        ->url(fn (SellerProfile $record): string => SellerMoneyPage::getUrl(['seller' => $record->user_id])),
+                    ViewAction::make()
+                        ->visible(fn (SellerProfile $record): bool => $record->isApproved()),
                     Action::make('viewStorefront')
                         ->label('View storefront')
                         ->icon(Heroicon::OutlinedArrowTopRightOnSquare)
