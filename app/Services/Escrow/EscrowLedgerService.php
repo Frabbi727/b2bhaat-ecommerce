@@ -11,6 +11,7 @@ use App\Events\Finance\PayoutStatusUpdatedEvent;
 use App\Models\Accounting\AccountingJournalEntry;
 use App\Models\PaymentStatus;
 use App\Models\ReturnRequest;
+use App\Models\SellerAdminNote;
 use App\Models\SellerInvoice;
 use App\Models\SellerWallet;
 use App\Models\SubOrder;
@@ -20,6 +21,8 @@ use App\Services\Accounting\EventPipeline\EscrowReleaseJournalHandler;
 use App\Services\Accounting\EventPipeline\PayoutJournalHandler;
 use App\Services\Accounting\EventPipeline\RefundJournalHandler;
 use App\Services\Accounting\SettlementService;
+use App\Services\Formatting\Money;
+use App\Services\Sellers\SellerNoteRecorder;
 use App\Services\Settings\StoreConfigurationService;
 use DomainException;
 use Exception;
@@ -34,10 +37,12 @@ class EscrowLedgerService
         protected ?EscrowReleaseJournalHandler $escrowReleaseJournalHandler = null,
         protected ?RefundJournalHandler $refundJournalHandler = null,
         protected ?PayoutJournalHandler $payoutJournalHandler = null,
+        protected ?SellerNoteRecorder $noteRecorder = null,
     ) {
         $this->escrowReleaseJournalHandler ??= app(EscrowReleaseJournalHandler::class);
         $this->refundJournalHandler ??= app(RefundJournalHandler::class);
         $this->payoutJournalHandler ??= app(PayoutJournalHandler::class);
+        $this->noteRecorder ??= app(SellerNoteRecorder::class);
     }
 
     /**
@@ -484,6 +489,13 @@ class EscrowLedgerService
 
             $this->payoutJournalHandler->recordPayoutDisbursed($locked, $channel, $trxId);
 
+            $this->noteRecorder->record(
+                (int) $locked->wallet->seller_id,
+                SellerAdminNote::KIND_PAYOUT_PAID,
+                'Paid out '.Money::taka(abs((float) $locked->amount))." by {$channel}, TrxID {$trxId}",
+                auth()->user(),
+            );
+
             DB::afterCommit(function () use ($payout, $trxId): void {
                 try {
                     event(new PayoutStatusUpdatedEvent($payout->fresh(), 'disbursed', $trxId));
@@ -539,6 +551,13 @@ class EscrowLedgerService
             ]);
 
             $this->payoutJournalHandler->recordPayoutRejected($locked, $reason);
+
+            $this->noteRecorder->record(
+                (int) $wallet->seller_id,
+                SellerAdminNote::KIND_PAYOUT_REJECTED,
+                'Payout of '.Money::taka(abs((float) $locked->amount))." rejected: {$reason}",
+                auth()->user(),
+            );
 
             DB::afterCommit(function () use ($payout, $reason): void {
                 try {

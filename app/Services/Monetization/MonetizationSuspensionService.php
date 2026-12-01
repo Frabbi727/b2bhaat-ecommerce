@@ -5,11 +5,15 @@ declare(strict_types=1);
 namespace App\Services\Monetization;
 
 use App\Models\Product;
+use App\Models\SellerAdminNote;
 use App\Models\SellerInvoice;
 use App\Models\SellerSubscription;
 use App\Models\SellerSuspensionEvent;
 use App\Models\User;
+use App\Services\Sellers\SellerNoteRecorder;
 use App\Services\Settings\StoreConfigurationService;
+use Carbon\CarbonInterface;
+use DomainException;
 use Illuminate\Support\Facades\DB;
 
 class MonetizationSuspensionService
@@ -17,6 +21,7 @@ class MonetizationSuspensionService
     public function __construct(
         protected MonetizationEngineService $monetizationEngine,
         protected StoreConfigurationService $config,
+        protected SellerNoteRecorder $noteRecorder,
     ) {}
 
     /**
@@ -55,6 +60,8 @@ class MonetizationSuspensionService
             if ($subscription) {
                 $subscription->update(['status' => SellerSubscription::STATUS_SUSPENDED]);
             }
+
+            $this->noteRecorder->record($seller->id, SellerAdminNote::KIND_SUSPENDED, "Suspended: {$reason}", $actor);
 
             return $event;
         });
@@ -111,7 +118,7 @@ class MonetizationSuspensionService
      */
     public function restoreSeller(User $seller, ?User $actor = null): array
     {
-        return DB::transaction(function () use ($seller): array {
+        return DB::transaction(function () use ($seller, $actor): array {
             $lastEvent = SellerSuspensionEvent::where('seller_id', $seller->id)
                 ->whereNull('restored_at')
                 ->latest('id')
@@ -164,7 +171,51 @@ class MonetizationSuspensionService
                 ]);
             }
 
+            $this->noteRecorder->record(
+                $seller->id,
+                SellerAdminNote::KIND_RESTORED,
+                'Restored. '.count($productsToRestore).' products reactivated.',
+                $actor,
+            );
+
             return $productsToRestore;
+        });
+    }
+
+    /**
+     * Give a seller in a grace period more days before suspension, and note it in their history.
+     *
+     * @throws DomainException when the seller has no active subscription or the days are outside 1 to 30
+     */
+    public function extendGrace(User $seller, int $days, ?User $actor = null): CarbonInterface
+    {
+        if ($days < 1 || $days > 30) {
+            throw new DomainException('Choose between 1 and 30 extra grace days.');
+        }
+
+        return DB::transaction(function () use ($seller, $days, $actor): CarbonInterface {
+            $subscription = $seller->activeSellerSubscription()->lockForUpdate()->first();
+
+            if (! $subscription) {
+                throw new DomainException('This seller has no active subscription to extend.');
+            }
+
+            $endsAt = ($subscription->grace_period_ends_at ?? now())->copy()->addDays($days);
+
+            $subscription->update([
+                'grace_period_ends_at' => $endsAt,
+                'status' => SellerSubscription::STATUS_GRACE_PERIOD,
+            ]);
+            $seller->sellerProfile?->update(['monetization_status' => 'grace_period']);
+
+            $this->noteRecorder->record(
+                $seller->id,
+                SellerAdminNote::KIND_GRACE_EXTENDED,
+                "Grace extended by {$days} days, now ends ".$endsAt->timezone(config('app.display_timezone'))->format('d M Y'),
+                $actor,
+            );
+
+            return $endsAt;
         });
     }
 

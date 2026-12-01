@@ -8,7 +8,6 @@ use App\Filament\Admin\Resources\SellerMonetization\Pages\ListSellerMonetization
 use App\Models\SellerInvoice;
 use App\Models\SellerPayment;
 use App\Models\SellerProfile;
-use App\Models\SellerSubscription;
 use App\Services\Formatting\Money;
 use App\Services\Monetization\MonetizationSuspensionService;
 use App\Services\Monetization\SellerInvoiceSettlementService;
@@ -295,16 +294,15 @@ class SellerMonetizationResource extends Resource
                         ])
                         ->visible(fn (SellerProfile $record): bool => $record->monetization_status === 'grace_period')
                         ->action(function (SellerProfile $record, array $data): void {
-                            $sub = $record->user?->activeSellerSubscription;
-                            if ($sub) {
-                                $currentGrace = $sub->grace_period_ends_at ?? now();
-                                $sub->update([
-                                    'grace_period_ends_at' => $currentGrace->addDays((int) $data['days']),
-                                    'status' => SellerSubscription::STATUS_GRACE_PERIOD,
-                                ]);
-                                $record->update(['monetization_status' => 'grace_period']);
-                                Notification::make()->title('Grace period extended')->success()->send();
+                            try {
+                                app(MonetizationSuspensionService::class)->extendGrace($record->user, (int) $data['days'], auth()->user());
+                            } catch (DomainException $exception) {
+                                Notification::make()->title($exception->getMessage())->danger()->send();
+
+                                return;
                             }
+
+                            Notification::make()->title('Grace period extended')->success()->send();
                         }),
                 ]),
             ]);

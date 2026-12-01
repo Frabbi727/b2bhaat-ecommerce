@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Monetization;
 
+use App\Models\SellerAdminNote;
 use App\Models\SellerInvoice;
 use App\Models\SellerPayment;
 use App\Models\SellerPlan;
@@ -11,6 +12,8 @@ use App\Models\SellerSubscription;
 use App\Models\SellerWallet;
 use App\Models\User;
 use App\Models\WalletTransaction;
+use App\Services\Formatting\Money;
+use App\Services\Sellers\SellerNoteRecorder;
 use App\Services\Settings\StoreConfigurationService;
 use DomainException;
 use Illuminate\Contracts\Cache\LockTimeoutException;
@@ -37,7 +40,8 @@ class SellerInvoiceSettlementService
     ];
 
     public function __construct(
-        protected MonetizationSuspensionService $suspensionService
+        protected MonetizationSuspensionService $suspensionService,
+        protected SellerNoteRecorder $noteRecorder,
     ) {}
 
     /**
@@ -266,6 +270,7 @@ class SellerInvoiceSettlementService
             ]);
 
             $this->applyPaidInvoice($invoice, $seller, $admin);
+            $this->recordBillPaidNote($invoice, $amount, $method, $admin);
 
             return $invoice;
         });
@@ -343,6 +348,7 @@ class SellerInvoiceSettlementService
                 ]);
 
                 $this->applyPaidInvoice($invoice, $seller, $admin);
+                $this->recordBillPaidNote($invoice, (float) $payment->amount, (string) $payment->payment_method, $admin);
 
                 return $invoice;
             }));
@@ -365,6 +371,14 @@ class SellerInvoiceSettlementService
                 'verified_at' => now(),
                 'notes' => trim($reason),
             ]);
+
+            $invoiceNumber = (string) SellerInvoice::whereKey($payment->invoice_id)->value('invoice_number');
+            $this->noteRecorder->record(
+                (int) $payment->seller_id,
+                SellerAdminNote::KIND_PAYMENT_REJECTED,
+                "Payment proof rejected for bill {$invoiceNumber}: ".trim($reason),
+                $admin,
+            );
 
             return $payment;
         });
@@ -458,6 +472,16 @@ class SellerInvoiceSettlementService
 
             return $invoice;
         });
+    }
+
+    private function recordBillPaidNote(SellerInvoice $invoice, float $amount, string $method, User $admin): void
+    {
+        $this->noteRecorder->record(
+            (int) $invoice->seller_id,
+            SellerAdminNote::KIND_BILL_PAID,
+            "Bill {$invoice->invoice_number} marked paid: ".Money::taka($amount)." by {$method}",
+            $admin,
+        );
     }
 
     /**
