@@ -69,6 +69,14 @@ class SmsTemplateSeeder extends Seeder
                 'is_active' => true,
             ],
             [
+                'key' => 'seller_payment_reminder',
+                'name' => 'Seller payment reminder',
+                'content_en' => 'Dear {store_name}, you owe B2Bhaat BDT {amount_owed} (due {due_date}). Please pay here: {billing_url}',
+                'content_bn' => 'প্রিয় {store_name}, B2Bhaat-এ আপনার {amount_owed} টাকা বাকি (শেষ তারিখ {due_date})। পরিশোধ করুন: {billing_url}',
+                'placeholders' => ['store_name', 'amount_owed', 'due_date', 'billing_url'],
+                'is_active' => true,
+            ],
+            [
                 'key' => 'self_delivery_handover_code',
                 'name' => 'Buyer: Delivery Code (seller delivers)',
                 'content_en' => 'B2Bhaat: your parcel from {store_name} (order #{order_number}) is on the way.{cash_note} Check the parcel, then give code {handover_code} to the delivery person. Do not share it before. Track: {tracking_url}',

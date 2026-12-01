@@ -14,6 +14,7 @@ use App\Services\Formatting\Money;
 use App\Services\Monetization\MonetizationSuspensionService;
 use App\Services\Monetization\SellerInvoiceSettlementService;
 use App\Services\Sellers\SellerNoteRecorder;
+use App\Services\Sellers\SellerPaymentReminder;
 use DomainException;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Hidden;
@@ -261,6 +262,56 @@ class SellerDecisionActions
                 app(SellerNoteRecorder::class)->record($record->user_id, SellerAdminNote::KIND_NOTE, $data['body'], auth()->user());
 
                 Notification::make()->title('Note added')->success()->send();
+            });
+    }
+
+    /**
+     * Texts the seller a payment reminder the admin can edit first. Once a reminder went out in the last 24 hours the
+     * button stays visible but disabled, saying when it was sent.
+     */
+    public static function sendReminder(): Action
+    {
+        return Action::make('sendReminder')
+            ->label('Send reminder')
+            ->icon(Heroicon::OutlinedChatBubbleLeftEllipsis)
+            ->color('warning')
+            ->visible(fn (SellerProfile $record): bool => $record->user !== null
+                && (app(SellerPaymentReminder::class)->canSend($record->user) || app(SellerPaymentReminder::class)->isRateLimited($record->user)))
+            ->disabled(fn (SellerProfile $record): bool => ! app(SellerPaymentReminder::class)->canSend($record->user))
+            ->tooltip(function (SellerProfile $record): ?string {
+                $reminder = app(SellerPaymentReminder::class);
+
+                return $record->user && $reminder->isRateLimited($record->user)
+                    ? 'Sent today at '.$reminder->lastSentAt($record->user)?->timezone(config('app.display_timezone'))->format('g:i a')
+                    : null;
+            })
+            ->modalHeading('Send a payment reminder')
+            ->modalDescription('This text message goes to the seller now. You can change the words first.')
+            ->modalSubmitActionLabel('Send reminder')
+            ->schema([
+                Textarea::make('message')
+                    ->label('Message')
+                    ->default(fn (SellerProfile $record): string => $record->user ? app(SellerPaymentReminder::class)->preview($record->user) : '')
+                    ->rows(5)
+                    ->maxLength(480)
+                    ->required(),
+            ])
+            ->action(function (SellerProfile $record, array $data): void {
+                if (! $record->user) {
+                    Notification::make()->title('This seller has no user account')->warning()->send();
+
+                    return;
+                }
+
+                try {
+                    app(SellerPaymentReminder::class)->send($record->user, (string) $data['message'], auth()->user());
+                } catch (DomainException $exception) {
+                    Notification::make()->title('Reminder not sent')->body($exception->getMessage())->danger()->send();
+
+                    return;
+                }
+
+                Notification::make()->title('Reminder sent')->success()->send();
             });
     }
 
