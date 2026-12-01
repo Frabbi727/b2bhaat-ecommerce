@@ -19,6 +19,7 @@ use App\Services\Accounting\SellerMoneyService;
 use Database\Seeders\AccountingChartOfAccountsSeeder;
 use Database\Seeders\SystemLookupSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 /**
@@ -320,5 +321,75 @@ class SellerMoneyPeriodTest extends TestCase
         app(JournalPostingService::class)->reverse($entry, 'test');
 
         $this->assertSame(0.0, $this->service->periodFigures($this->seller->id, '2026-11-01', '2026-11-30')['paid_to_them']);
+    }
+
+    public function test_a_date_filtered_timeline_keeps_the_true_balance_after_each_row(): void
+    {
+        $this->selfDelivered('2026-11-05', 100.00);
+        $this->postEntry('2026-11-12', 'cod_deficit_paid', [
+            new JournalLineData(accountSlug: 'bank_operating', debit: 40.00),
+            new JournalLineData(accountSlug: 'seller_wallet_payable', credit: 40.00, sellerId: $this->seller->id),
+        ]);
+        $this->postEntry('2026-11-12', 'cod_deficit_paid', [
+            new JournalLineData(accountSlug: 'bank_operating', debit: 25.00),
+            new JournalLineData(accountSlug: 'seller_wallet_payable', credit: 25.00, sellerId: $this->seller->id),
+        ]);
+        $this->selfDelivered('2026-11-20', 30.00);
+        $this->selfDelivered('2026-12-02', 10.00);
+
+        $all = $this->service->timeline($this->seller->id);
+        $inRange = $this->service->timeline($this->seller->id, from: '2026-11-10', to: '2026-11-30');
+
+        $this->assertSame([-75.0, -65.0, -35.0, -60.0, -100.0], array_column($all, 'balance_after'));
+        // The three November rows inside the range, newest first, with the same balances as the full timeline
+        $this->assertSame([-65.0, -35.0, -60.0], array_column($inRange, 'balance_after'));
+        $this->assertSame([-30.0, 25.0, 40.0], array_column($inRange, 'change'));
+    }
+
+    public function test_a_date_filtered_timeline_runs_a_fixed_number_of_queries(): void
+    {
+        for ($day = 1; $day <= 12; $day++) {
+            $this->postEntry(sprintf('2026-11-%02d', $day), 'cod_deficit_paid', [
+                new JournalLineData(accountSlug: 'bank_operating', debit: 10.00),
+                new JournalLineData(accountSlug: 'seller_wallet_payable', credit: 10.00, sellerId: $this->seller->id),
+            ]);
+        }
+        $this->postEntry('2026-12-01', 'cod_deficit_paid', [
+            new JournalLineData(accountSlug: 'bank_operating', debit: 10.00),
+            new JournalLineData(accountSlug: 'seller_wallet_payable', credit: 10.00, sellerId: $this->seller->id),
+        ]);
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $rows = $this->service->timeline($this->seller->id, 10, '2026-11-01', '2026-11-30');
+        $queries = count(DB::getQueryLog());
+        DB::disableQueryLog();
+
+        $this->assertCount(10, $rows);
+        $this->assertSame(120.0, $rows[0]['balance_after']);
+        $this->assertSame(30.0, $rows[9]['balance_after']);
+        $this->assertLessThanOrEqual(5, $queries);
+    }
+
+    public function test_owed_for_a_past_month_does_not_count_a_deficit_from_a_later_month(): void
+    {
+        // November: commission on cash they kept, paid back in full
+        $this->selfDelivered('2026-11-10', 100.00);
+        $this->postEntry('2026-11-20', 'cod_deficit_paid', [
+            new JournalLineData(accountSlug: 'bank_operating', debit: 100.00),
+            new JournalLineData(accountSlug: 'seller_wallet_payable', credit: 100.00, sellerId: $this->seller->id),
+        ]);
+        // December: the same again, not yet paid
+        $this->selfDelivered('2026-12-05', 100.00);
+
+        $november = $this->service->periodFigures($this->seller->id, '2026-11-01', '2026-11-30');
+        $december = $this->service->periodFigures($this->seller->id, '2026-12-01', '2026-12-31');
+        $belowZero = $this->service->summary($this->seller->id)['they_owe_us']['from_balance'];
+
+        $this->assertSame(0.0, $november['commission_owed']);
+        $this->assertSame(100.0, $november['commission_received']);
+        $this->assertSame(100.0, $december['commission_owed']);
+        $this->assertSame(100.0, $belowZero);
+        $this->assertLessThanOrEqual($belowZero, $november['commission_owed'] + $december['commission_owed']);
     }
 }
