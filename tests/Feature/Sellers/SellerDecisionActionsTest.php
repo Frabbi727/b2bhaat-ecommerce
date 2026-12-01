@@ -172,17 +172,37 @@ class SellerDecisionActionsTest extends TestCase
         $this->assertSame(WalletTransaction::STATUS_REQUESTED, $newest->fresh()->status);
     }
 
-    public function test_a_stale_pay_out_form_does_not_disburse_twice(): void
+    public function test_a_stale_pay_out_form_does_not_pay_the_next_payout(): void
     {
-        $payout = $this->requestPayout(1000.00);
+        $shown = $this->requestPayout(1000.00);
+        $next = $this->requestPayout(500.00);
 
         Livewire::test(SellerDecisionActionsHost::class, ['profile' => $this->profile])
             ->mountAction('payOut')
-            ->tap(fn () => app(EscrowLedgerService::class)->disbursePayout($payout, 'TRX-OTHER-TAB'))
-            ->callMountedAction(['channel' => 'bank', 'transaction_id' => 'TRX-STALE']);
+            ->tap(fn () => app(EscrowLedgerService::class)->disbursePayout($shown, 'TRX-OTHER-TAB'))
+            ->setActionData(['channel' => 'bank', 'transaction_id' => 'TRX-STALE'])
+            ->callMountedAction()
+            ->assertNotified('Payout already handled');
 
+        $this->assertSame(WalletTransaction::STATUS_REQUESTED, $next->fresh()->status);
         $this->assertSame(1, WalletTransaction::where('status', WalletTransaction::STATUS_DISBURSED)->count());
         $this->assertSame(1, $this->notesOfKind(SellerAdminNote::KIND_PAYOUT_PAID));
+    }
+
+    public function test_a_stale_reject_form_does_not_reject_the_next_payout(): void
+    {
+        $shown = $this->requestPayout(1000.00);
+        $next = $this->requestPayout(500.00);
+
+        Livewire::test(SellerDecisionActionsHost::class, ['profile' => $this->profile])
+            ->mountAction('rejectPayout')
+            ->tap(fn () => app(EscrowLedgerService::class)->rejectPayout($shown, 'Other tab'))
+            ->setActionData(['reason' => 'Stale'])
+            ->callMountedAction()
+            ->assertNotified('Payout already handled');
+
+        $this->assertSame(WalletTransaction::STATUS_REQUESTED, $next->fresh()->status);
+        $this->assertSame(1, $this->notesOfKind(SellerAdminNote::KIND_PAYOUT_REJECTED));
     }
 
     public function test_reject_payout_twice_rejects_once(): void

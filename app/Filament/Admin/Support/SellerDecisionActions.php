@@ -16,6 +16,7 @@ use App\Services\Monetization\SellerInvoiceSettlementService;
 use App\Services\Sellers\SellerNoteRecorder;
 use DomainException;
 use Filament\Actions\Action;
+use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
@@ -334,6 +335,44 @@ class SellerDecisionActions
             ->all();
     }
 
+    /**
+     * Pins the payout the admin was shown when the modal opened.
+     *
+     * @param  callable(SellerProfile|WalletTransaction): ?WalletTransaction  $resolvePayout
+     */
+    private static function payoutIdField(callable $resolvePayout): Hidden
+    {
+        return Hidden::make('payout_id')->default(fn (SellerProfile|WalletTransaction $record): ?int => $resolvePayout($record)?->id);
+    }
+
+    /**
+     * The payout the modal was opened for, or null when it is gone or already handled.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private static function pinnedPayout(SellerProfile|WalletTransaction $record, array $data): ?WalletTransaction
+    {
+        if ($record instanceof WalletTransaction) {
+            return $record;
+        }
+
+        $payout = WalletTransaction::query()
+            ->whereKey((int) ($data['payout_id'] ?? 0))
+            ->whereHas('wallet', fn ($query) => $query->where('seller_id', $record->user_id))
+            ->first();
+
+        return $payout?->isPendingPayout() ? $payout : null;
+    }
+
+    private static function notifyPayoutAlreadyHandled(): void
+    {
+        Notification::make()
+            ->title('Payout already handled')
+            ->body('It was paid or rejected while this window was open. Nothing was changed.')
+            ->warning()
+            ->send();
+    }
+
     private static function oldestPendingPayout(SellerProfile $record): ?WalletTransaction
     {
         if (! $record->user_id) {
@@ -358,11 +397,12 @@ class SellerDecisionActions
             ->button()
             ->icon('heroicon-o-check-badge')
             ->color('success')
-            ->modalHeading(fn ($record): string => 'Mark ৳'.number_format((float) $resolvePayout($record)?->amount, 2).' as paid')
-            ->modalDescription(fn ($record): ?string => $resolvePayout($record)?->reference_note)
+            ->modalHeading(fn (SellerProfile|WalletTransaction $record): string => 'Mark ৳'.number_format((float) $resolvePayout($record)?->amount, 2).' as paid')
+            ->modalDescription(fn (SellerProfile|WalletTransaction $record): ?string => $resolvePayout($record)?->reference_note)
             ->modalSubmitActionLabel('Mark as paid')
-            ->visible(fn ($record): bool => $resolvePayout($record)?->isPendingPayout() === true)
+            ->visible(fn (SellerProfile|WalletTransaction $record): bool => $resolvePayout($record)?->isPendingPayout() === true)
             ->schema([
+                self::payoutIdField($resolvePayout),
                 Select::make('channel')
                     ->label('Disbursement Channel')
                     ->options([
@@ -378,11 +418,11 @@ class SellerDecisionActions
                     ->placeholder('e.g. 9K28X912 or BEFTN-0012')
                     ->required(),
             ])
-            ->action(function ($record, array $data) use ($resolvePayout): void {
-                $payout = $resolvePayout($record);
+            ->action(function (SellerProfile|WalletTransaction $record, array $data): void {
+                $payout = self::pinnedPayout($record, $data);
 
                 if (! $payout) {
-                    Notification::make()->title('Payout not disbursed')->body('There is no payout waiting to be paid.')->danger()->send();
+                    self::notifyPayoutAlreadyHandled();
 
                     return;
                 }
@@ -419,21 +459,22 @@ class SellerDecisionActions
             ->label('Reject')
             ->icon('heroicon-o-x-circle')
             ->color('danger')
-            ->modalHeading(fn ($record): string => 'Reject this payout request?')
+            ->modalHeading(fn (SellerProfile|WalletTransaction $record): string => 'Reject this payout request?')
             ->modalDescription('The money goes back to the seller’s available balance.')
             ->modalSubmitActionLabel('Reject request')
-            ->visible(fn ($record): bool => $resolvePayout($record)?->isPendingPayout() === true)
+            ->visible(fn (SellerProfile|WalletTransaction $record): bool => $resolvePayout($record)?->isPendingPayout() === true)
             ->schema([
+                self::payoutIdField($resolvePayout),
                 TextInput::make('reason')
                     ->label('Reason shown to the seller')
                     ->required()
                     ->maxLength(255),
             ])
-            ->action(function ($record, array $data) use ($resolvePayout): void {
-                $payout = $resolvePayout($record);
+            ->action(function (SellerProfile|WalletTransaction $record, array $data): void {
+                $payout = self::pinnedPayout($record, $data);
 
                 if (! $payout) {
-                    Notification::make()->title('Payout not rejected')->body('There is no payout waiting to be paid.')->danger()->send();
+                    self::notifyPayoutAlreadyHandled();
 
                     return;
                 }
