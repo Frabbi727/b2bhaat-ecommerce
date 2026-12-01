@@ -1,7 +1,7 @@
 @php
     $timeline = $this->timeline();
-    $hasMore = count($timeline) > $this->limit;
-    $timeline = array_slice($timeline, 0, $this->limit);
+    $hasMore = count($timeline) > $this->shownRows();
+    $timeline = array_slice($timeline, 0, $this->shownRows());
     $taka = fn ($amount) => \App\Services\Formatting\Money::taka($amount);
 @endphp
 
@@ -30,7 +30,9 @@
         'emptyText' => 'No money movements in these dates.',
     ])
 
-    @if ($hasMore)
+    @if ($hasMore && $this->canShowOlder())
         <x-filament::button color="gray" size="sm" wire:click="showOlder">Show older</x-filament::button>
+    @elseif ($hasMore)
+        <p class="text-sm text-gray-500 dark:text-gray-400">Showing the newest {{ $this->shownRows() }} movements. Choose earlier dates to see older ones.</p>
     @endif
 </div>

@@ -16,14 +16,18 @@ use App\Models\SellerInvoice;
 use App\Models\SellerPlan;
 use App\Models\SellerProfile;
 use App\Models\SellerSubscription;
+use App\Models\SellerSuspensionEvent;
 use App\Models\SellerWallet;
 use App\Models\User;
 use App\Services\Accounting\JournalPostingService;
 use App\Services\Accounting\SellerMoneyService;
 use App\Services\Escrow\EscrowLedgerService;
+use App\Services\Monetization\MonetizationSuspensionService;
 use App\Services\Sellers\SellerStatusLine;
 use Database\Seeders\AccountingChartOfAccountsSeeder;
+use DomainException;
 use Filament\Facades\Filament;
+use Filament\Notifications\Notification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Livewire\Livewire;
@@ -271,5 +275,64 @@ class SellerDetailsPageTest extends TestCase
     public function test_old_money_url_404s_for_a_non_seller(): void
     {
         $this->get(SellerMoneyPage::getUrl(['seller' => User::factory()->create()->id]))->assertNotFound();
+    }
+
+    public function test_edit_page_shows_none_of_the_seller_details_tabs(): void
+    {
+        $applicant = SellerProfile::create([
+            'user_id' => User::factory()->create()->id,
+            'store_name' => 'Meghna Applicant',
+            'store_slug' => 'meghna-applicant',
+            'monetization_status' => 'active',
+            'is_approved' => false,
+        ]);
+
+        foreach ([$this->profile, $applicant] as $profile) {
+            $page = Livewire::test(EditSellerProfile::class, ['record' => $profile->getRouteKey()]);
+
+            $this->assertSame([], $page->instance()->getRelationManagers(), $profile->store_name);
+            $page->assertDontSee('Money history')->assertDontSee('Bills &amp; plan', escape: false);
+        }
+    }
+
+    public function test_a_seller_can_open_none_of_the_tabs(): void
+    {
+        $this->actingAs($this->seller);
+
+        foreach (SellerProfileResource::getRelations() as $relationManager) {
+            $this->assertFalse($relationManager::canViewForRecord($this->profile, ViewSellerProfile::class), $relationManager);
+        }
+    }
+
+    public function test_suspending_from_the_panel_shows_the_new_state_at_once(): void
+    {
+        Livewire::test(ViewSellerProfile::class, ['record' => $this->profile->getRouteKey()])
+            ->assertActionVisible('suspend')
+            ->assertActionHidden('restore')
+            ->callAction('suspend', ['reason' => 'Unpaid commission for two months'])
+            ->assertHasNoActionErrors()
+            ->assertNotified('Seller successfully suspended')
+            ->assertDispatched(ViewSellerProfile::UPDATED_EVENT)
+            ->assertSee('Suspended')
+            ->assertActionHidden('suspend')
+            ->assertActionVisible('restore');
+
+        $this->assertSame('suspended', $this->profile->fresh()->monetization_status);
+    }
+
+    public function test_a_refused_suspension_shows_the_reason_as_a_warning(): void
+    {
+        // The seller was suspended elsewhere between the page loading and the admin confirming
+        $this->mock(MonetizationSuspensionService::class)
+            ->shouldReceive('suspendSeller')
+            ->once()
+            ->andThrow(new DomainException('This seller is already suspended.'));
+
+        Livewire::test(ViewSellerProfile::class, ['record' => $this->profile->getRouteKey()])
+            ->callAction('suspend', ['reason' => 'Suspended from the details page'])
+            ->assertHasNoActionErrors()
+            ->assertNotified(Notification::make()->title('This seller is already suspended.')->warning());
+
+        $this->assertSame(0, SellerSuspensionEvent::where('seller_id', $this->seller->id)->count());
     }
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Filament\Admin\Resources\SellerProfiles\RelationManagers;
 
 use App\Filament\Admin\Resources\AccountingJournalEntries\AccountingJournalEntryResource;
+use App\Filament\Admin\Resources\SellerProfiles\RelationManagers\Concerns\IsSellerDetailsTab;
 use App\Filament\Admin\Support\DateRangeFilter;
 use App\Models\Accounting\AccountingJournalEntry;
 use App\Models\SellerProfile;
@@ -17,7 +18,6 @@ use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -34,6 +34,8 @@ use Illuminate\Support\Facades\DB;
  */
 class CommissionRelationManager extends RelationManager
 {
+    use IsSellerDetailsTab;
+
     public const HOW_COLLECTED = [
         'payout' => 'Cut from their payout',
         'balance' => 'Charged to their balance (they kept the cash)',
@@ -42,11 +44,6 @@ class CommissionRelationManager extends RelationManager
     protected static string $relationship = 'subOrders';
 
     protected static ?string $title = 'Commission';
-
-    public static function canViewForRecord(Model $ownerRecord, string $pageClass): bool
-    {
-        return in_array(auth()->user()?->role?->slug, ['super_admin', 'admin'], true);
-    }
 
     public function isReadOnly(): bool
     {

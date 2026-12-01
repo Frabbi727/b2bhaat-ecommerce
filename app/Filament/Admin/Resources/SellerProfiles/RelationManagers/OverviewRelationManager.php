@@ -5,12 +5,12 @@ declare(strict_types=1);
 namespace App\Filament\Admin\Resources\SellerProfiles\RelationManagers;
 
 use App\Filament\Admin\Resources\SellerProfiles\RelationManagers\Concerns\HasDateRange;
+use App\Filament\Admin\Resources\SellerProfiles\RelationManagers\Concerns\IsSellerDetailsTab;
 use App\Models\SellerProfile;
 use App\Services\Sellers\SellerOverview;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Schemas\Components\View;
 use Filament\Schemas\Schema;
-use Illuminate\Database\Eloquent\Model;
 
 /**
  * The first tab: a small trend of orders and commission for the range and the top 5 products by value. It is not
@@ -19,15 +19,11 @@ use Illuminate\Database\Eloquent\Model;
 class OverviewRelationManager extends RelationManager
 {
     use HasDateRange;
+    use IsSellerDetailsTab;
 
     protected static string $relationship = 'subOrders';
 
     protected static ?string $title = 'Overview';
-
-    public static function canViewForRecord(Model $ownerRecord, string $pageClass): bool
-    {
-        return in_array(auth()->user()?->role?->slug, ['super_admin', 'admin'], true);
-    }
 
     public function isReadOnly(): bool
     {

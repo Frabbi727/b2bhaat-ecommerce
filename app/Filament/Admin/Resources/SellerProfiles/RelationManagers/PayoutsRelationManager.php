@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Filament\Admin\Resources\SellerProfiles\RelationManagers;
 
 use App\Enums\Accounting\AccountingEvent;
+use App\Filament\Admin\Resources\SellerProfiles\RelationManagers\Concerns\IsSellerDetailsTab;
 use App\Filament\Admin\Support\DateRangeFilter;
 use App\Filament\Admin\Support\SellerDecisionActions;
 use App\Models\Accounting\AccountingJournalEntry;
@@ -16,7 +17,6 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\Model;
 
 /**
  * The seller's withdrawal requests and what became of them. Channel and TrxID come from the journal entry that
@@ -24,6 +24,8 @@ use Illuminate\Database\Eloquent\Model;
  */
 class PayoutsRelationManager extends RelationManager
 {
+    use IsSellerDetailsTab;
+
     public const STATUS_OPTIONS = [
         WalletTransaction::STATUS_REQUESTED => 'Waiting to be paid',
         WalletTransaction::STATUS_DISBURSED => 'Paid',
@@ -39,11 +41,6 @@ class PayoutsRelationManager extends RelationManager
     protected static string $relationship = 'walletTransactions';
 
     protected static ?string $title = 'Payouts';
-
-    public static function canViewForRecord(Model $ownerRecord, string $pageClass): bool
-    {
-        return in_array(auth()->user()?->role?->slug, ['super_admin', 'admin'], true);
-    }
 
     public function isReadOnly(): bool
     {
@@ -113,8 +110,8 @@ class PayoutsRelationManager extends RelationManager
             ])
             ->filtersFormColumns(2)
             ->recordActions([
-                SellerDecisionActions::payOutTransaction(),
-                SellerDecisionActions::rejectPayoutTransaction(),
+                SellerDecisionActions::payOutTransaction()->after(fn () => $this->announceSellerDetailsUpdated()),
+                SellerDecisionActions::rejectPayoutTransaction()->after(fn () => $this->announceSellerDetailsUpdated()),
             ]);
     }
 

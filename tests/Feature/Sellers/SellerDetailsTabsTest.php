@@ -680,4 +680,41 @@ class SellerDetailsTabsTest extends TestCase
             ->assertCanSeeTableRecords([$theirEntry])
             ->assertCanNotSeeTableRecords([$myEntry]);
     }
+
+    public function test_paying_a_bill_from_the_bills_tab_tells_the_page(): void
+    {
+        $bill = $this->bill('SINV-EVT-1', SellerInvoice::TYPE_LISTING_PACK, 200.00);
+
+        $this->tab(BillsRelationManager::class)
+            ->callTableAction('markBillPaid', $bill, [
+                'payment_method' => 'bkash',
+                'amount' => 200.00,
+                'transaction_reference' => 'BK-EVT-1',
+            ])
+            ->assertHasNoTableActionErrors()
+            ->assertDispatched(ViewSellerProfile::UPDATED_EVENT);
+
+        $this->assertSame(SellerInvoice::STATUS_PAID, $bill->fresh()->status);
+    }
+
+    public function test_adding_a_note_from_the_notes_tab_tells_the_page(): void
+    {
+        $this->tab(NotesRelationManager::class)
+            ->callTableAction('addNote', data: ['body' => 'Called the owner.'])
+            ->assertHasNoTableActionErrors()
+            ->assertDispatched(ViewSellerProfile::UPDATED_EVENT);
+    }
+
+    public function test_show_older_stops_at_the_row_cap(): void
+    {
+        $tab = $this->tab(MoneyHistoryRelationManager::class);
+
+        for ($i = 0; $i < 20; $i++) {
+            $tab->call('showOlder');
+        }
+
+        $this->assertSame(MoneyHistoryRelationManager::MAX_ROWS, $tab->get('limit'));
+        $this->assertSame(MoneyHistoryRelationManager::MAX_ROWS, $tab->instance()->shownRows());
+        $this->assertFalse($tab->instance()->canShowOlder());
+    }
 }

@@ -23,6 +23,7 @@ use Filament\Support\Icons\Heroicon;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
+use Livewire\Attributes\On;
 
 /**
  * One approved seller on one page: what is going on now, figures for a date range, and a decision panel to act on
@@ -39,6 +40,11 @@ class ViewSellerProfile extends ViewRecord
         'last_month' => 'Last month',
         'custom' => 'Custom',
     ];
+
+    /**
+     * Dispatched when a decision on the page or a row action in a tab changes the seller.
+     */
+    public const UPDATED_EVENT = 'seller-details-updated';
 
     protected static string $resource = SellerProfileResource::class;
 
@@ -146,7 +152,7 @@ class ViewSellerProfile extends ViewRecord
 
     public function checkSubmittedPaymentAction(): Action
     {
-        return SellerDecisionActions::checkSubmittedPayment()
+        return $this->afterDecision(SellerDecisionActions::checkSubmittedPayment())
             ->label('Check payment proof')
             ->badge(fn (SellerProfile $record): int => SellerDecisionActions::submittedPayments($record)->count())
             ->button();
@@ -154,44 +160,67 @@ class ViewSellerProfile extends ViewRecord
 
     public function markBillPaidAction(): Action
     {
-        return SellerDecisionActions::markBillPaid()
+        return $this->afterDecision(SellerDecisionActions::markBillPaid())
             ->visible(fn (SellerProfile $record): bool => SellerDecisionActions::unpaidBillOptions($record) !== [])
             ->button();
     }
 
     public function extendGraceAction(): Action
     {
-        return SellerDecisionActions::extendGrace()->label('Extend grace')->button();
+        return $this->afterDecision(SellerDecisionActions::extendGrace())->label('Extend grace')->button();
     }
 
     public function payOutAction(): Action
     {
-        return SellerDecisionActions::payOut()->label('Pay out')->button();
+        return $this->afterDecision(SellerDecisionActions::payOut())->label('Pay out')->button();
     }
 
     public function rejectPayoutAction(): Action
     {
-        return SellerDecisionActions::rejectPayout()->label('Reject payout')->button();
+        return $this->afterDecision(SellerDecisionActions::rejectPayout())->label('Reject payout')->button();
     }
 
     public function sendReminderAction(): Action
     {
-        return SellerDecisionActions::sendReminder()->label('Send reminder SMS')->button();
+        return $this->afterDecision(SellerDecisionActions::sendReminder())->label('Send reminder SMS')->button();
     }
 
     public function suspendAction(): Action
     {
-        return SellerDecisionActions::suspend()->label('Suspend seller')->button();
+        return $this->afterDecision(SellerDecisionActions::suspend())->label('Suspend seller')->button();
     }
 
     public function restoreAction(): Action
     {
-        return SellerDecisionActions::restore()->label('Restore seller')->button();
+        return $this->afterDecision(SellerDecisionActions::restore())->label('Restore seller')->button();
     }
 
     public function addNoteAction(): Action
     {
-        return SellerDecisionActions::addNote()->button();
+        return $this->afterDecision(SellerDecisionActions::addNote())->button();
+    }
+
+    /**
+     * The services change the seller through their own copies of the records, so after a decision or a tab's row
+     * action the page reads the seller and the balances again: status badge, status line and the panel's actions
+     * show the new state in the same response.
+     */
+    #[On(self::UPDATED_EVENT)]
+    public function refreshSellerDetails(): void
+    {
+        $this->getRecord()->refresh();
+        $this->cachedSummary = null;
+    }
+
+    /**
+     * Refreshes the page after the decision and tells the tabs to re-render.
+     */
+    private function afterDecision(Action $action): Action
+    {
+        return $action->after(function (): void {
+            $this->refreshSellerDetails();
+            $this->dispatch(self::UPDATED_EVENT);
+        });
     }
 
     /**

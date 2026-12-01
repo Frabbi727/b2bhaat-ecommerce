@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Filament\Admin\Resources\SellerProfiles\RelationManagers;
 
 use App\Filament\Admin\Resources\Orders\OrderResource;
+use App\Filament\Admin\Resources\SellerProfiles\RelationManagers\Concerns\IsSellerDetailsTab;
 use App\Filament\Admin\Support\DateRangeFilter;
 use App\Filament\Admin\Support\StatusColors;
 use App\Models\FulfillmentStatus;
@@ -17,7 +18,6 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\Model;
 
 /**
  * The seller's parcels (sub-orders) with status, channel and payment filters. The commission shown is what the
@@ -25,6 +25,8 @@ use Illuminate\Database\Eloquent\Model;
  */
 class OrdersRelationManager extends RelationManager
 {
+    use IsSellerDetailsTab;
+
     public const PAYMENT_OPTIONS = [
         'prepaid' => 'Prepaid',
         'courier_cod' => 'Courier COD',
@@ -38,11 +40,6 @@ class OrdersRelationManager extends RelationManager
     /**
      * Sub-order policy lets only super admins and sellers list sub-orders; this tab is for both admin roles.
      */
-    public static function canViewForRecord(Model $ownerRecord, string $pageClass): bool
-    {
-        return in_array(auth()->user()?->role?->slug, ['super_admin', 'admin'], true);
-    }
-
     public function isReadOnly(): bool
     {
         return true;

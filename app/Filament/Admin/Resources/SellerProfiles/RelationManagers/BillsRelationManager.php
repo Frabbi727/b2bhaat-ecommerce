@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Admin\Resources\SellerProfiles\RelationManagers;
 
+use App\Filament\Admin\Resources\SellerProfiles\RelationManagers\Concerns\IsSellerDetailsTab;
 use App\Filament\Admin\Support\DateRangeFilter;
 use App\Filament\Admin\Support\SellerDecisionActions;
 use App\Models\SellerInvoice;
@@ -19,7 +20,6 @@ use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\Model;
 
 /**
  * The seller's plan and every bill we raised for them. An unpaid bill with a payment the seller sent for checking
@@ -27,6 +27,8 @@ use Illuminate\Database\Eloquent\Model;
  */
 class BillsRelationManager extends RelationManager
 {
+    use IsSellerDetailsTab;
+
     public const TYPE_OPTIONS = [
         SellerInvoice::TYPE_SUBSCRIPTION_FEE => 'Plan fee',
         SellerInvoice::TYPE_LISTING_PACK => 'Listing pack',
@@ -54,11 +56,6 @@ class BillsRelationManager extends RelationManager
     protected static string $relationship = 'invoices';
 
     protected static ?string $title = 'Bills & plan';
-
-    public static function canViewForRecord(Model $ownerRecord, string $pageClass): bool
-    {
-        return in_array(auth()->user()?->role?->slug, ['super_admin', 'admin'], true);
-    }
 
     public function isReadOnly(): bool
     {
@@ -146,8 +143,8 @@ class BillsRelationManager extends RelationManager
             ])
             ->filtersFormColumns(2)
             ->recordActions([
-                SellerDecisionActions::markBillPaidForInvoice(),
-                SellerDecisionActions::checkSubmittedPaymentForInvoice(),
+                SellerDecisionActions::markBillPaidForInvoice()->after(fn () => $this->announceSellerDetailsUpdated()),
+                SellerDecisionActions::checkSubmittedPaymentForInvoice()->after(fn () => $this->announceSellerDetailsUpdated()),
             ]);
     }
 

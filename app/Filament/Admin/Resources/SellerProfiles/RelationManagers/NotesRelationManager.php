@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Admin\Resources\SellerProfiles\RelationManagers;
 
+use App\Filament\Admin\Resources\SellerProfiles\RelationManagers\Concerns\IsSellerDetailsTab;
 use App\Filament\Admin\Support\SellerDecisionActions;
 use App\Models\SellerAdminNote;
 use App\Models\SellerProfile;
@@ -34,6 +35,8 @@ use Illuminate\Support\Facades\DB;
  */
 class NotesRelationManager extends RelationManager
 {
+    use IsSellerDetailsTab;
+
     public const KIND_LABELS = [
         SellerAdminNote::KIND_NOTE => 'Note',
         SellerAdminNote::KIND_SMS_REMINDER => 'Reminder SMS',
@@ -55,11 +58,6 @@ class NotesRelationManager extends RelationManager
     protected static string $relationship = 'adminNotes';
 
     protected static ?string $title = 'Notes';
-
-    public static function canViewForRecord(Model $ownerRecord, string $pageClass): bool
-    {
-        return in_array(auth()->user()?->role?->slug, ['super_admin', 'admin'], true);
-    }
 
     public function isReadOnly(): bool
     {
@@ -113,7 +111,9 @@ class NotesRelationManager extends RelationManager
             ])
             ->filtersFormColumns(2)
             ->headerActions([
-                SellerDecisionActions::addNote()->record(fn (): Model => $this->getOwnerRecord()),
+                SellerDecisionActions::addNote()
+                    ->record(fn (): Model => $this->getOwnerRecord())
+                    ->after(fn () => $this->announceSellerDetailsUpdated()),
             ]);
     }
 

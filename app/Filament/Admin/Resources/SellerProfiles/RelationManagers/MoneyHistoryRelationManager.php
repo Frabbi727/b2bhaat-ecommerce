@@ -6,12 +6,12 @@ namespace App\Filament\Admin\Resources\SellerProfiles\RelationManagers;
 
 use App\Enums\Accounting\AccountingEvent;
 use App\Filament\Admin\Resources\SellerProfiles\RelationManagers\Concerns\HasDateRange;
+use App\Filament\Admin\Resources\SellerProfiles\RelationManagers\Concerns\IsSellerDetailsTab;
 use App\Models\SellerProfile;
 use App\Services\Accounting\SellerMoneyService;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Schemas\Components\View;
 use Filament\Schemas\Schema;
-use Illuminate\Database\Eloquent\Model;
 use Livewire\Attributes\Locked;
 
 /**
@@ -21,8 +21,14 @@ use Livewire\Attributes\Locked;
 class MoneyHistoryRelationManager extends RelationManager
 {
     use HasDateRange;
+    use IsSellerDetailsTab;
 
     public const PAGE_SIZE = 50;
+
+    /**
+     * "Show older" stops here; narrower dates reach anything older.
+     */
+    public const MAX_ROWS = 500;
 
     public string $event = '';
 
@@ -32,11 +38,6 @@ class MoneyHistoryRelationManager extends RelationManager
     protected static string $relationship = 'subOrders';
 
     protected static ?string $title = 'Money history';
-
-    public static function canViewForRecord(Model $ownerRecord, string $pageClass): bool
-    {
-        return in_array(auth()->user()?->role?->slug, ['super_admin', 'admin'], true);
-    }
 
     public function isReadOnly(): bool
     {
@@ -92,7 +93,7 @@ class MoneyHistoryRelationManager extends RelationManager
 
     public function showOlder(): void
     {
-        $this->limit += self::PAGE_SIZE;
+        $this->limit = min($this->limit + self::PAGE_SIZE, self::MAX_ROWS);
     }
 
     /**
@@ -108,7 +109,20 @@ class MoneyHistoryRelationManager extends RelationManager
         /** @var SellerProfile $profile */
         $profile = $this->getOwnerRecord();
 
-        return app(SellerMoneyService::class)->timeline((int) $profile->user_id, max($this->limit, self::PAGE_SIZE) + 1, $from, $to, $event);
+        return app(SellerMoneyService::class)->timeline((int) $profile->user_id, $this->shownRows() + 1, $from, $to, $event);
+    }
+
+    /**
+     * How many rows the tab shows: whole pages, never more than MAX_ROWS.
+     */
+    public function shownRows(): int
+    {
+        return min(max($this->limit, self::PAGE_SIZE), self::MAX_ROWS);
+    }
+
+    public function canShowOlder(): bool
+    {
+        return $this->shownRows() < self::MAX_ROWS;
     }
 
     public function entryUrl(int $entryId): string
