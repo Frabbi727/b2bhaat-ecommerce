@@ -1,0 +1,456 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Filament\Admin\Support;
+
+use App\Models\SellerAdminNote;
+use App\Models\SellerInvoice;
+use App\Models\SellerPayment;
+use App\Models\SellerProfile;
+use App\Models\WalletTransaction;
+use App\Services\Escrow\EscrowLedgerService;
+use App\Services\Formatting\Money;
+use App\Services\Monetization\MonetizationSuspensionService;
+use App\Services\Monetization\SellerInvoiceSettlementService;
+use App\Services\Sellers\SellerNoteRecorder;
+use DomainException;
+use Filament\Actions\Action;
+use Filament\Forms\Components\Radio;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Textarea;
+use Filament\Forms\Components\TextInput;
+use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Utilities\Get;
+use Filament\Support\Icons\Heroicon;
+use Illuminate\Database\Eloquent\Collection;
+
+/**
+ * The decisions an admin makes about a seller (check a payment, suspend, pay out, ...), built once so the seller
+ * details page and the older list screens run identical code. The services write the seller history notes.
+ */
+class SellerDecisionActions
+{
+    public static function checkSubmittedPayment(): Action
+    {
+        return Action::make('checkSubmittedPayment')
+            ->label('Check payment')
+            ->icon(Heroicon::OutlinedShieldCheck)
+            ->color('warning')
+            ->visible(fn (SellerProfile $record): bool => self::submittedPayments($record)->isNotEmpty())
+            ->modalHeading('Check a payment the seller sent')
+            ->modalDescription('Find the TrxID or deposit in the bKash, Nagad or bank statement before approving. Approving marks the bill paid.')
+            ->schema([
+                Select::make('payment_id')
+                    ->label('Payment')
+                    ->options(fn (SellerProfile $record): array => self::submittedPayments($record)
+                        ->mapWithKeys(fn (SellerPayment $payment): array => [$payment->id => sprintf(
+                            '%s %s · %s · bill #%s',
+                            SellerInvoiceSettlementService::SUBMITTABLE_METHODS[$payment->payment_method] ?? $payment->payment_method,
+                            $payment->transaction_reference,
+                            Money::taka($payment->amount),
+                            $payment->invoice?->invoice_number ?? $payment->invoice_id,
+                        )])
+                        ->all())
+                    ->default(fn (SellerProfile $record): ?int => self::submittedPayments($record)->first()?->id)
+                    ->required(),
+                Radio::make('decision')
+                    ->label('Result')
+                    ->options([
+                        'approve' => 'Found it: mark the bill paid',
+                        'reject' => 'Not found: reject it',
+                    ])
+                    ->live()
+                    ->required(),
+                Textarea::make('reason')
+                    ->label('Why it was rejected (the seller sees this)')
+                    ->maxLength(500)
+                    ->visible(fn (Get $get): bool => $get('decision') === 'reject')
+                    ->required(fn (Get $get): bool => $get('decision') === 'reject'),
+            ])
+            ->action(function (SellerProfile $record, array $data): void {
+                $payment = self::submittedPayments($record)->firstWhere('id', (int) ($data['payment_id'] ?? 0));
+
+                if (! $payment) {
+                    Notification::make()->title('Payment not found')->body('It may have been checked already. Nothing was changed.')->warning()->send();
+
+                    return;
+                }
+
+                $settlement = app(SellerInvoiceSettlementService::class);
+
+                try {
+                    if ($data['decision'] === 'approve') {
+                        $settlement->approveSubmittedPayment($payment, auth()->user());
+                        Notification::make()->title('Payment approved and bill marked paid')->success()->send();
+                    } else {
+                        $settlement->rejectSubmittedPayment($payment, auth()->user(), (string) $data['reason']);
+                        Notification::make()->title('Payment rejected')->body('The bill stays unpaid and the seller can send another reference.')->warning()->send();
+                    }
+                } catch (DomainException $exception) {
+                    Notification::make()->title('Payment not checked')->body($exception->getMessage())->danger()->send();
+                }
+            });
+    }
+
+    public static function markBillPaid(): Action
+    {
+        return Action::make('markBillPaid')
+            ->label('Mark bill paid')
+            ->icon(Heroicon::OutlinedCurrencyBangladeshi)
+            ->color('primary')
+            ->schema([
+                Select::make('invoice_id')
+                    ->label('Bill being paid')
+                    ->options(fn (SellerProfile $record): array => self::unpaidBillOptions($record))
+                    ->default(fn (SellerProfile $record): ?int => array_key_first(self::unpaidBillOptions($record)))
+                    ->helperText('The payment must be for the full bill amount.')
+                    ->required(),
+
+                Select::make('payment_method')
+                    ->label('Payment Channel')
+                    ->options([
+                        'bkash' => 'bKash MFS',
+                        'nagad' => 'Nagad MFS',
+                        'bank_wire' => 'Bank Wire / Deposit',
+                        'admin_waiver' => 'Admin Fee Waiver',
+                    ])
+                    ->live()
+                    ->required(),
+
+                TextInput::make('amount')
+                    ->label('Amount Received (৳)')
+                    ->numeric()
+                    ->prefix('৳')
+                    ->hidden(fn (Get $get): bool => $get('payment_method') === 'admin_waiver')
+                    ->required(fn (Get $get): bool => $get('payment_method') !== 'admin_waiver'),
+
+                TextInput::make('transaction_reference')
+                    ->label('TrxID / Deposit Slip #')
+                    ->helperText('Each reference can be recorded only once.')
+                    ->maxLength(100)
+                    ->hidden(fn (Get $get): bool => $get('payment_method') === 'admin_waiver')
+                    ->required(fn (Get $get): bool => $get('payment_method') !== 'admin_waiver'),
+
+                Textarea::make('notes')
+                    ->label('Admin Verification Notes')
+                    ->maxLength(500),
+            ])
+            ->action(function (SellerProfile $record, array $data): void {
+                $seller = $record->user;
+                if (! $seller) {
+                    return;
+                }
+
+                $invoice = SellerInvoice::where('seller_id', $seller->id)
+                    ->where('status', SellerInvoice::STATUS_UNPAID)
+                    ->find($data['invoice_id'] ?? null);
+
+                if (! $invoice) {
+                    Notification::make()
+                        ->title('No unpaid bill')
+                        ->body('This seller has no unpaid bill, so nothing was recorded.')
+                        ->warning()
+                        ->send();
+
+                    return;
+                }
+
+                try {
+                    app(SellerInvoiceSettlementService::class)->recordOfflinePayment($seller, $invoice->id, $data, auth()->user());
+                } catch (DomainException $exception) {
+                    Notification::make()->title('Payment not recorded')->body($exception->getMessage())->danger()->send();
+
+                    return;
+                }
+
+                Notification::make()->title('Offline payment recorded and seller account updated')->success()->send();
+            });
+    }
+
+    public static function extendGrace(): Action
+    {
+        return Action::make('extendGrace')
+            ->label('Extend Grace Period')
+            ->icon(Heroicon::OutlinedClock)
+            ->schema([
+                TextInput::make('days')
+                    ->label('Extra Grace Days')
+                    ->numeric()
+                    ->default(3)
+                    ->required(),
+            ])
+            ->visible(fn (SellerProfile $record): bool => $record->monetization_status === 'grace_period')
+            ->action(function (SellerProfile $record, array $data): void {
+                if (! $record->user) {
+                    Notification::make()->title('This seller has no user account')->warning()->send();
+
+                    return;
+                }
+
+                try {
+                    app(MonetizationSuspensionService::class)->extendGrace($record->user, (int) $data['days'], auth()->user());
+                } catch (DomainException $exception) {
+                    Notification::make()->title($exception->getMessage())->danger()->send();
+
+                    return;
+                }
+
+                Notification::make()->title('Grace period extended')->success()->send();
+            });
+    }
+
+    public static function suspend(): Action
+    {
+        return Action::make('suspend')
+            ->label('Suspend')
+            ->icon(Heroicon::OutlinedNoSymbol)
+            ->color('danger')
+            ->visible(fn (SellerProfile $record): bool => $record->monetization_status !== 'suspended')
+            ->modalHeading('Suspend Seller Selling Privileges')
+            ->modalDescription('This will immediately snapshot all active products, set them inactive, and hide the store from the customer-facing storefront.')
+            ->schema([
+                Textarea::make('reason')
+                    ->label('Suspension Reason')
+                    ->required()
+                    ->minLength(5)
+                    ->maxLength(500),
+            ])
+            ->action(function (SellerProfile $record, array $data): void {
+                if ($record->user) {
+                    app(MonetizationSuspensionService::class)->suspendSeller($record->user, $data['reason'], auth()->user());
+                    Notification::make()->title('Seller successfully suspended')->success()->send();
+                }
+            });
+    }
+
+    public static function restore(): Action
+    {
+        return Action::make('restore')
+            ->label('Restore')
+            ->icon(Heroicon::OutlinedCheckCircle)
+            ->color('success')
+            ->requiresConfirmation()
+            ->visible(fn (SellerProfile $record): bool => $record->monetization_status === 'suspended')
+            ->action(function (SellerProfile $record): void {
+                if ($record->user) {
+                    $restored = app(MonetizationSuspensionService::class)->restoreSeller($record->user, auth()->user());
+                    Notification::make()
+                        ->title('Seller successfully restored')
+                        ->body(count($restored).' previously active products have been reactivated.')
+                        ->success()
+                        ->send();
+                }
+            });
+    }
+
+    public static function addNote(): Action
+    {
+        return Action::make('addNote')
+            ->label('Add note')
+            ->icon(Heroicon::OutlinedPencilSquare)
+            ->color('gray')
+            ->schema([
+                Textarea::make('body')
+                    ->label('Note')
+                    ->required()
+                    ->maxLength(1000),
+            ])
+            ->action(function (SellerProfile $record, array $data): void {
+                app(SellerNoteRecorder::class)->record($record->user_id, SellerAdminNote::KIND_NOTE, $data['body'], auth()->user());
+
+                Notification::make()->title('Note added')->success()->send();
+            });
+    }
+
+    /**
+     * Pays out the seller's oldest pending payout request.
+     */
+    public static function payOut(): Action
+    {
+        return self::disburseAction('payOut', fn (SellerProfile $record): ?WalletTransaction => self::oldestPendingPayout($record));
+    }
+
+    /**
+     * Rejects the seller's oldest pending payout request.
+     */
+    public static function rejectPayout(): Action
+    {
+        return self::rejectAction('rejectPayout', fn (SellerProfile $record): ?WalletTransaction => self::oldestPendingPayout($record));
+    }
+
+    public static function payOutTransaction(): Action
+    {
+        return self::disburseAction('disburse', fn (WalletTransaction $record): WalletTransaction => $record);
+    }
+
+    public static function rejectPayoutTransaction(): Action
+    {
+        return self::rejectAction('reject', fn (WalletTransaction $record): WalletTransaction => $record);
+    }
+
+    /**
+     * MON-11: payments the seller sent for checking, oldest first.
+     *
+     * @return Collection<int, SellerPayment>
+     */
+    public static function submittedPayments(SellerProfile $record): Collection
+    {
+        if (! $record->user_id) {
+            return new Collection;
+        }
+
+        return SellerPayment::with('invoice:id,invoice_number')
+            ->where('seller_id', $record->user_id)
+            ->where('status', SellerPayment::STATUS_PENDING_VERIFICATION)
+            ->oldest('id')
+            ->get();
+    }
+
+    /**
+     * The seller's unpaid bills, newest first, labelled with number, type, amount and due date (MON-6).
+     *
+     * @return array<int, string>
+     */
+    public static function unpaidBillOptions(SellerProfile $record): array
+    {
+        if (! $record->user_id) {
+            return [];
+        }
+
+        return SellerInvoice::where('seller_id', $record->user_id)
+            ->where('status', SellerInvoice::STATUS_UNPAID)
+            ->latest('id')
+            ->get()
+            ->mapWithKeys(fn (SellerInvoice $invoice): array => [
+                $invoice->id => sprintf(
+                    '#%s · %s · ৳%s · due %s',
+                    $invoice->invoice_number,
+                    str_replace('_', ' ', (string) $invoice->invoice_type),
+                    number_format((float) $invoice->total_amount, 2),
+                    $invoice->due_date?->format('d M Y') ?? '—',
+                ),
+            ])
+            ->all();
+    }
+
+    private static function oldestPendingPayout(SellerProfile $record): ?WalletTransaction
+    {
+        if (! $record->user_id) {
+            return null;
+        }
+
+        return WalletTransaction::query()
+            ->where('transaction_type', WalletTransaction::TYPE_PAYOUT)
+            ->where('status', WalletTransaction::STATUS_REQUESTED)
+            ->whereHas('wallet', fn ($query) => $query->where('seller_id', $record->user_id))
+            ->oldest('id')
+            ->first();
+    }
+
+    /**
+     * @param  callable(mixed): ?WalletTransaction  $resolvePayout
+     */
+    private static function disburseAction(string $name, callable $resolvePayout): Action
+    {
+        return Action::make($name)
+            ->label('Mark as paid')
+            ->button()
+            ->icon('heroicon-o-check-badge')
+            ->color('success')
+            ->modalHeading(fn ($record): string => 'Mark ৳'.number_format((float) $resolvePayout($record)?->amount, 2).' as paid')
+            ->modalDescription(fn ($record): ?string => $resolvePayout($record)?->reference_note)
+            ->modalSubmitActionLabel('Mark as paid')
+            ->visible(fn ($record): bool => $resolvePayout($record)?->isPendingPayout() === true)
+            ->schema([
+                Select::make('channel')
+                    ->label('Disbursement Channel')
+                    ->options([
+                        'bank' => 'Bank transfer',
+                        'bkash' => 'bKash (from our bKash/Nagad wallet)',
+                        'nagad' => 'Nagad (from our bKash/Nagad wallet)',
+                    ])
+                    ->default('bank')
+                    ->required(),
+                TextInput::make('transaction_id')
+                    ->label('Transaction ID (TrxID)')
+                    ->helperText('From the bKash, Nagad or bank transfer you just made. The seller sees it.')
+                    ->placeholder('e.g. 9K28X912 or BEFTN-0012')
+                    ->required(),
+            ])
+            ->action(function ($record, array $data) use ($resolvePayout): void {
+                $payout = $resolvePayout($record);
+
+                if (! $payout) {
+                    Notification::make()->title('Payout not disbursed')->body('There is no payout waiting to be paid.')->danger()->send();
+
+                    return;
+                }
+
+                $channel = (string) ($data['channel'] ?? 'bank');
+                $channelLabel = match ($channel) {
+                    'bkash' => 'bKash',
+                    'nagad' => 'Nagad',
+                    default => 'Bank Transfer',
+                };
+
+                try {
+                    app(EscrowLedgerService::class)->disbursePayout($payout, (string) $data['transaction_id'], $channel);
+                } catch (\Throwable $exception) {
+                    Notification::make()->title('Payout not disbursed')->body($exception->getMessage())->danger()->send();
+
+                    return;
+                }
+
+                Notification::make()
+                    ->title('Payout marked as paid')
+                    ->body("Disbursed ৳{$payout->amount} via {$channelLabel} with TrxID: {$data['transaction_id']}.")
+                    ->success()
+                    ->send();
+            });
+    }
+
+    /**
+     * @param  callable(mixed): ?WalletTransaction  $resolvePayout
+     */
+    private static function rejectAction(string $name, callable $resolvePayout): Action
+    {
+        return Action::make($name)
+            ->label('Reject')
+            ->icon('heroicon-o-x-circle')
+            ->color('danger')
+            ->modalHeading(fn ($record): string => 'Reject this payout request?')
+            ->modalDescription('The money goes back to the seller’s available balance.')
+            ->modalSubmitActionLabel('Reject request')
+            ->visible(fn ($record): bool => $resolvePayout($record)?->isPendingPayout() === true)
+            ->schema([
+                TextInput::make('reason')
+                    ->label('Reason shown to the seller')
+                    ->required()
+                    ->maxLength(255),
+            ])
+            ->action(function ($record, array $data) use ($resolvePayout): void {
+                $payout = $resolvePayout($record);
+
+                if (! $payout) {
+                    Notification::make()->title('Payout not rejected')->body('There is no payout waiting to be paid.')->danger()->send();
+
+                    return;
+                }
+
+                try {
+                    app(EscrowLedgerService::class)->rejectPayout($payout, (string) $data['reason']);
+                } catch (\Throwable $exception) {
+                    Notification::make()->title('Payout not rejected')->body($exception->getMessage())->danger()->send();
+
+                    return;
+                }
+
+                Notification::make()
+                    ->title('Payout rejected')
+                    ->body("৳{$payout->amount} returned to the seller's available balance.")
+                    ->warning()
+                    ->send();
+            });
+    }
+}

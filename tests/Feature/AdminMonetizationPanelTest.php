@@ -165,7 +165,7 @@ class AdminMonetizationPanelTest extends TestCase
         $this->profile->update(['monetization_status' => 'suspended']);
 
         Livewire::test(ListSellerMonetizations::class)
-            ->callTableAction('recordOfflinePayment', $this->profile, [
+            ->callTableAction('markBillPaid', $this->profile, [
                 'payment_method' => 'bkash',
                 'amount' => 499.00,
                 'transaction_reference' => 'BKASH-MANUAL-001',
@@ -202,7 +202,7 @@ class AdminMonetizationPanelTest extends TestCase
         ]);
 
         Livewire::test(ListSellerMonetizations::class)
-            ->callTableAction('recordOfflinePayment', $this->profile, [
+            ->callTableAction('markBillPaid', $this->profile, [
                 'payment_method' => 'nagad',
                 'amount' => 499.00,
                 'transaction_reference' => 'NAGAD-GRACE-1',
@@ -221,7 +221,7 @@ class AdminMonetizationPanelTest extends TestCase
         $this->actingAs($this->admin);
 
         Livewire::test(ListSellerMonetizations::class)
-            ->callTableAction('recordOfflinePayment', $this->profile, [
+            ->callTableAction('markBillPaid', $this->profile, [
                 'payment_method' => 'bkash',
                 'amount' => 499.00,
                 'transaction_reference' => 'BKASH-NOBILL',
@@ -264,7 +264,7 @@ class AdminMonetizationPanelTest extends TestCase
         $newer = $this->unpaidBill('SINV-NEWER', 150.00);
 
         Livewire::test(ListSellerMonetizations::class)
-            ->callTableAction('recordOfflinePayment', $this->profile, [
+            ->callTableAction('markBillPaid', $this->profile, [
                 'invoice_id' => $older->id,
                 'payment_method' => 'bkash',
                 'amount' => 499.00,
@@ -285,7 +285,7 @@ class AdminMonetizationPanelTest extends TestCase
         $bill = $this->unpaidBill('SINV-PART', 499.00);
 
         Livewire::test(ListSellerMonetizations::class)
-            ->callTableAction('recordOfflinePayment', $this->profile, [
+            ->callTableAction('markBillPaid', $this->profile, [
                 'invoice_id' => $bill->id,
                 'payment_method' => 'bkash',
                 'amount' => 300.00,
@@ -350,7 +350,7 @@ class AdminMonetizationPanelTest extends TestCase
         $bill = $this->unpaidBill('SINV-WAIVE', 499.00);
 
         Livewire::test(ListSellerMonetizations::class)
-            ->callTableAction('recordOfflinePayment', $this->profile, [
+            ->callTableAction('markBillPaid', $this->profile, [
                 'invoice_id' => $bill->id,
                 'payment_method' => 'admin_waiver',
                 'notes' => 'Launch goodwill',

@@ -4,13 +4,9 @@ declare(strict_types=1);
 
 namespace App\Filament\Admin\Resources\WalletTransactions\Tables;
 
+use App\Filament\Admin\Support\SellerDecisionActions;
 use App\Models\WalletTransaction;
-use App\Services\Escrow\EscrowLedgerService;
 use App\Services\Formatting\Money;
-use Filament\Actions\Action;
-use Filament\Forms\Components\Select;
-use Filament\Forms\Components\TextInput;
-use Filament\Notifications\Notification;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
@@ -85,83 +81,8 @@ class WalletTransactionsTable
             ->emptyStateHeading('Nothing here')
             ->emptyStateDescription('Payout requests from sellers appear in “Waiting to be paid”.')
             ->recordActions([
-                Action::make('disburse')
-                    ->label('Mark as paid')
-                    ->button()
-                    ->icon('heroicon-o-check-badge')
-                    ->color('success')
-                    ->modalHeading(fn (WalletTransaction $record): string => 'Mark ৳'.number_format((float) $record->amount, 2).' as paid')
-                    ->modalDescription(fn (WalletTransaction $record): ?string => $record->reference_note)
-                    ->modalSubmitActionLabel('Mark as paid')
-                    ->visible(fn (WalletTransaction $record): bool => $record->isPendingPayout())
-                    ->schema([
-                        Select::make('channel')
-                            ->label('Disbursement Channel')
-                            ->options([
-                                'bank' => 'Bank transfer',
-                                'bkash' => 'bKash (from our bKash/Nagad wallet)',
-                                'nagad' => 'Nagad (from our bKash/Nagad wallet)',
-                            ])
-                            ->default('bank')
-                            ->required(),
-                        TextInput::make('transaction_id')
-                            ->label('Transaction ID (TrxID)')
-                            ->helperText('From the bKash, Nagad or bank transfer you just made. The seller sees it.')
-                            ->placeholder('e.g. 9K28X912 or BEFTN-0012')
-                            ->required(),
-                    ])
-                    ->action(function (WalletTransaction $record, array $data): void {
-                        $channel = (string) ($data['channel'] ?? 'bank');
-                        $channelLabel = match ($channel) {
-                            'bkash' => 'bKash',
-                            'nagad' => 'Nagad',
-                            default => 'Bank Transfer',
-                        };
-
-                        try {
-                            app(EscrowLedgerService::class)->disbursePayout($record, (string) $data['transaction_id'], $channel);
-                        } catch (\Throwable $exception) {
-                            Notification::make()->title('Payout not disbursed')->body($exception->getMessage())->danger()->send();
-
-                            return;
-                        }
-
-                        Notification::make()
-                            ->title('Payout marked as paid')
-                            ->body("Disbursed ৳{$record->amount} via {$channelLabel} with TrxID: {$data['transaction_id']}.")
-                            ->success()
-                            ->send();
-                    }),
-
-                Action::make('reject')
-                    ->label('Reject')
-                    ->icon('heroicon-o-x-circle')
-                    ->color('danger')
-                    ->modalHeading('Reject this payout request?')
-                    ->modalDescription('The money goes back to the seller’s available balance.')
-                    ->modalSubmitActionLabel('Reject request')
-                    ->visible(fn (WalletTransaction $record): bool => $record->isPendingPayout())
-                    ->schema([
-                        TextInput::make('reason')
-                            ->label('Reason shown to the seller')
-                            ->required()
-                            ->maxLength(255),
-                    ])
-                    ->action(function (WalletTransaction $record, array $data): void {
-                        try {
-                            app(EscrowLedgerService::class)->rejectPayout($record, (string) $data['reason']);
-                        } catch (\Throwable $exception) {
-                            Notification::make()->title('Payout not rejected')->body($exception->getMessage())->danger()->send();
-
-                            return;
-                        }
-
-                        Notification::make()
-                            ->title('Payout rejected')
-                            ->body("৳{$record->amount} returned to the seller's available balance.")
-                            ->warning()
-                            ->send();
-                    }),
+                SellerDecisionActions::payOutTransaction(),
+                SellerDecisionActions::rejectPayoutTransaction(),
             ]);
     }
 
