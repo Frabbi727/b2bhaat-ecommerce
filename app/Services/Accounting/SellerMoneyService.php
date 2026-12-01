@@ -6,9 +6,11 @@ namespace App\Services\Accounting;
 
 use App\Enums\Accounting\AccountingEvent;
 use App\Enums\Accounting\JournalEntryStatus;
+use App\Models\Accounting\AccountingJournalEntry;
 use App\Models\SellerInvoice;
 use App\Models\WalletTransaction;
 use Carbon\Carbon;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -88,9 +90,12 @@ class SellerMoneyService
      * The seller's money movements, newest first, one row per journal entry, each with what it changed and the
      * balance after it (on hold + ready + requested, so a release from on hold to ready shows no change).
      *
+     * With `$from`/`$to` (Y-m-d, inclusive) and `$event` the rows are filtered, but each row's balance_after is still
+     * the true balance after that entry.
+     *
      * @return list<array{entry_id: int, entry_number: string, date: string, event: string, description: string, sub_order_number: ?string, change: float, moved: bool, balance_after: float}>
      */
-    public function timeline(int $sellerId, int $limit = 50): array
+    public function timeline(int $sellerId, int $limit = 50, ?string $from = null, ?string $to = null, ?string $event = null): array
     {
         $slugs = [SellerBalanceService::ESCROW, SellerBalanceService::WALLET, SellerBalanceService::RESERVED];
 
@@ -101,6 +106,9 @@ class SellerMoneyService
             ->where('lines.seller_id', $sellerId)
             ->whereIn('entries.status', [JournalEntryStatus::POSTED->value, JournalEntryStatus::REVERSED->value])
             ->whereIn('accounts.system_slug', $slugs)
+            ->when($from !== null, fn (Builder $query) => $query->where('entries.entry_date', '>=', $from))
+            ->when($to !== null, fn (Builder $query) => $query->where('entries.entry_date', '<=', $to))
+            ->when($event !== null, fn (Builder $query) => $query->where('entries.financial_event', $event))
             ->groupBy('entries.id', 'entries.journal_number', 'entries.entry_date', 'entries.financial_event', 'entries.description')
             ->select('entries.id', 'entries.journal_number', 'entries.entry_date', 'entries.financial_event', 'entries.description')
             ->selectRaw('MAX(sub_orders.sub_order_number) as sub_order_number')
@@ -112,11 +120,19 @@ class SellerMoneyService
             ->get();
 
         $ledger = $this->statement->summary($sellerId);
-        $balancePoisha = (int) round(($ledger['escrow_held'] + $ledger['available_balance'] + $ledger['pending_payouts']) * 100);
+        $currentPoisha = (int) round(($ledger['escrow_held'] + $ledger['available_balance'] + $ledger['pending_payouts']) * 100);
+        $balancePoisha = $currentPoisha;
+
+        $isFiltered = $from !== null || $to !== null || $event !== null;
 
         $timeline = [];
         foreach ($rows as $row) {
             $changePoisha = (int) round(((float) $row->net_change) * 100);
+
+            if ($isFiltered) {
+                // Rows are not consecutive, so the balance after this entry is today's balance less everything newer
+                $balancePoisha = $currentPoisha - $this->changeAfterPoisha($sellerId, (string) $row->entry_date, (int) $row->id, $slugs);
+            }
 
             $timeline[] = [
                 'entry_id' => (int) $row->id,
@@ -134,6 +150,120 @@ class SellerMoneyService
         }
 
         return $timeline;
+    }
+
+    /**
+     * Net change in poisha of the given accounts from entries newer than (date, id), newest-first order.
+     *
+     * @param  list<string>  $slugs
+     */
+    private function changeAfterPoisha(int $sellerId, string $entryDate, int $entryId, array $slugs): int
+    {
+        $row = DB::table('accounting_journal_lines as lines')
+            ->join('accounting_journal_entries as entries', 'entries.id', '=', 'lines.journal_entry_id')
+            ->join('accounting_accounts as accounts', 'accounts.id', '=', 'lines.account_id')
+            ->where('lines.seller_id', $sellerId)
+            ->whereIn('entries.status', [JournalEntryStatus::POSTED->value, JournalEntryStatus::REVERSED->value])
+            ->whereIn('accounts.system_slug', $slugs)
+            ->where(fn (Builder $query) => $query
+                ->where('entries.entry_date', '>', $entryDate)
+                ->orWhere(fn (Builder $same) => $same->where('entries.entry_date', '=', $entryDate)->where('entries.id', '>', $entryId)))
+            ->selectRaw('COALESCE(SUM(lines.credit), 0) - COALESCE(SUM(lines.debit), 0) as net_change')
+            ->first();
+
+        return (int) round(((float) $row->net_change) * 100);
+    }
+
+    /**
+     * Figures for one seller over a period (Y-m-d in the display timezone, inclusive), all from the journal except
+     * the order count and value. Commission is net of refunds. "Owed" is the commission on cash the seller kept
+     * themselves, but never more than the balance they are below zero, so it cannot be counted twice with money
+     * they have already paid back.
+     *
+     * @return array{orders_count: int, orders_value: float, commission_net: float, commission_owed: float, commission_received: float, paid_to_them: float}
+     */
+    public function periodFigures(int $sellerId, string $from, string $to): array
+    {
+        $displayTimezone = (string) config('app.display_timezone');
+        $start = Carbon::parse($from, $displayTimezone)->startOfDay()->timezone(config('app.timezone'));
+        $end = Carbon::parse($to, $displayTimezone)->endOfDay()->timezone(config('app.timezone'));
+
+        $orders = DB::table('sub_orders')
+            ->where('seller_id', $sellerId)
+            ->whereBetween('created_at', [$start, $end])
+            ->selectRaw('COUNT(*) as orders_count, COALESCE(SUM(subtotal), 0) as orders_value')
+            ->first();
+
+        $commissionNet = $this->periodNetPoisha($sellerId, $from, $to, 'commission_revenue', credit: true);
+
+        $selfDelivered = $this->periodNetPoisha(
+            $sellerId, $from, $to, 'commission_revenue', credit: true, event: AccountingEvent::COD_SELF_DELIVERED->value,
+        );
+
+        $ledger = $this->statement->summary($sellerId);
+        $netNow = (int) round(($ledger['escrow_held'] + $ledger['available_balance'] + $ledger['pending_payouts']) * 100);
+        $owed = max(min($selfDelivered, max(-$netNow, 0)), 0);
+
+        $paid = $this->periodNetPoisha(
+            $sellerId, $from, $to, 'reserved_payout_payable', credit: false, event: AccountingEvent::PAYOUT_DISBURSED->value,
+        );
+
+        return [
+            'orders_count' => (int) ($orders->orders_count ?? 0),
+            'orders_value' => (float) ($orders->orders_value ?? 0),
+            'commission_net' => $commissionNet / 100.0,
+            'commission_owed' => $owed / 100.0,
+            'commission_received' => ($commissionNet - $owed) / 100.0,
+            'paid_to_them' => $paid / 100.0,
+        ];
+    }
+
+    /**
+     * One row per journal entry that touched the seller's commission, with the amount (credit less debit).
+     */
+    public function commissionLinesQuery(int $sellerId): Builder
+    {
+        return DB::table('accounting_journal_lines as lines')
+            ->join('accounting_journal_entries as entries', 'entries.id', '=', 'lines.journal_entry_id')
+            ->join('accounting_accounts as accounts', 'accounts.id', '=', 'lines.account_id')
+            ->leftJoin('sub_orders', 'sub_orders.id', '=', 'lines.sub_order_id')
+            ->where('lines.seller_id', $sellerId)
+            ->whereIn('entries.status', [JournalEntryStatus::POSTED->value, JournalEntryStatus::REVERSED->value])
+            ->where('accounts.system_slug', 'commission_revenue')
+            ->groupBy('entries.id', 'entries.entry_date', 'entries.journal_number', 'entries.financial_event')
+            ->select('entries.id as entry_id', 'entries.entry_date', 'entries.journal_number', 'entries.financial_event')
+            ->selectRaw('MAX(lines.sub_order_id) as sub_order_id')
+            ->selectRaw('MAX(sub_orders.sub_order_number) as sub_order_number')
+            ->selectRaw('COALESCE(SUM(lines.credit), 0) - COALESCE(SUM(lines.debit), 0) as amount');
+    }
+
+    /**
+     * Credit less debit (or debit less credit) in poisha on one account for the seller, entries posted or reversed
+     * and dated in range. With `$event`, a reversal counts under the event of the entry it undoes.
+     */
+    private function periodNetPoisha(int $sellerId, string $from, string $to, string $slug, bool $credit, ?string $event = null): int
+    {
+        $row = DB::table('accounting_journal_lines as lines')
+            ->join('accounting_journal_entries as entries', 'entries.id', '=', 'lines.journal_entry_id')
+            ->join('accounting_accounts as accounts', 'accounts.id', '=', 'lines.account_id')
+            ->leftJoin('accounting_journal_entries as originals', function ($join): void {
+                $join->on('originals.id', '=', 'entries.reference_id')
+                    ->where('entries.financial_event', '=', 'reversal')
+                    ->where('entries.reference_type', '=', AccountingJournalEntry::class);
+            })
+            ->where('lines.seller_id', $sellerId)
+            ->whereIn('entries.status', [JournalEntryStatus::POSTED->value, JournalEntryStatus::REVERSED->value])
+            ->where('accounts.system_slug', $slug)
+            ->where('entries.entry_date', '>=', $from)
+            ->where('entries.entry_date', '<=', $to)
+            ->when($event !== null, fn (Builder $query) => $query->whereRaw('COALESCE(originals.financial_event, entries.financial_event) = ?', [$event]))
+            ->selectRaw('COALESCE(SUM(lines.debit), 0) as total_debit, COALESCE(SUM(lines.credit), 0) as total_credit')
+            ->first();
+
+        $credits = (int) round(((float) $row->total_credit) * 100);
+        $debits = (int) round(((float) $row->total_debit) * 100);
+
+        return $credit ? $credits - $debits : $debits - $credits;
     }
 
     public static function eventLabel(string $event): string
