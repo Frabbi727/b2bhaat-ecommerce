@@ -6,6 +6,8 @@ namespace Tests\Feature;
 
 use App\Enums\FlashSaleDiscountType;
 use App\Livewire\Storefront\CartComponent;
+use App\Livewire\Storefront\MixMatchIndex;
+use App\Livewire\Storefront\MixMatchShow;
 use App\Livewire\Storefront\ProductCatalog;
 use App\Livewire\Storefront\ProductDetail;
 use App\Models\Category;
@@ -189,7 +191,7 @@ class MixMatchStorefrontTest extends TestCase
         Livewire::test(ProductDetail::class, ['slug' => $product->slug])
             ->assertSeeInOrder(['Quantity', 'Discount', '10+', '5% OFF', '20+', '10% OFF'])
             ->assertSee('Mix any eligible products from this store to reach a tier.')
-            ->assertSee(route('catalog.index', ['offer' => $offer->id]));
+            ->assertSee(route('mix-match.show', $offer));
 
         Livewire::test(ProductDetail::class, ['slug' => $plain->slug])
             ->assertDontSee('Mix any eligible products from this store to reach a tier.')
@@ -253,7 +255,7 @@ class MixMatchStorefrontTest extends TestCase
             ->assertSee('16 eligible units · 5% off')
             ->assertSee('Add 4 more to get 10% off')
             ->assertSee('See eligible products')
-            ->assertSee(route('catalog.index', ['offer' => $offer->id]))
+            ->assertSee(route('mix-match.show', $offer))
             ->assertSee('aria-valuenow="80"', false)
             ->assertSee('৳100.00')
             ->assertSee('You save ৳80.00');
@@ -395,5 +397,64 @@ class MixMatchStorefrontTest extends TestCase
         }
 
         return $product;
+    }
+
+    public function test_mix_match_index_lists_live_offers_with_products_and_hides_others(): void
+    {
+        $live = $this->offer($this->seller, [[10, 5], [20, 10]], 'Test items');
+        $this->makeProduct($this->seller, 'nail-a');
+
+        $otherSeller = $this->makeSeller('two');
+        MixMatchOffer::factory()->withTiers([[10, 15]])->create([
+            'seller_id' => $otherSeller->id,
+            'scope' => MixMatchOffer::SCOPE_CATEGORY,
+            'category_id' => $this->category->id,
+            'name' => 'Pending offer',
+        ]);
+        $this->makeProduct($otherSeller, 'nail-b');
+
+        $this->get(route('mix-match.index'))->assertOk();
+
+        Livewire::test(MixMatchIndex::class)
+            ->assertSee('Test items')
+            ->assertSee('10+ pcs: 5% off')
+            ->assertSee('Open & mix items')
+            ->assertDontSee('Pending offer');
+    }
+
+    public function test_mix_match_show_quick_add_combines_multiple_items_to_unlock_discount(): void
+    {
+        $offer = $this->offer($this->seller, [[10, 10], [20, 15]], 'Test items');
+        $first = $this->makeProduct($this->seller, 'item-one', retailPrice: 100);
+        $second = $this->makeProduct($this->seller, 'item-two', retailPrice: 200);
+        $first->variations()->update(['stock_quantity' => 50]);
+        $second->variations()->update(['stock_quantity' => 50]);
+
+        $this->get(route('mix-match.show', $offer))->assertOk();
+
+        Livewire::test(MixMatchShow::class, ['offer' => $offer])
+            ->assertSee('Test items')
+            ->assertSee('item-one')
+            ->assertSee('item-two')
+            ->set("quantities.{$first->id}", 4)
+            ->call('addToMix', $first->id)
+            ->assertSee('In your mix: 4 pcs')
+            ->assertSee('Add 6 more to unlock 10% off')
+            ->set("quantities.{$second->id}", 6)
+            ->call('addToMix', $second->id)
+            ->assertSee('In your mix: 10 pcs')
+            ->assertSee('10% off active')
+            ->assertSee('You save ৳160.00');
+    }
+
+    public function test_mix_match_show_returns_404_for_pending_or_suspended_offer(): void
+    {
+        $pending = MixMatchOffer::factory()->withTiers([[10, 5]])->create([
+            'seller_id' => $this->seller->id,
+            'scope' => MixMatchOffer::SCOPE_CATEGORY,
+            'category_id' => $this->category->id,
+        ]);
+
+        $this->get(route('mix-match.show', $pending))->assertNotFound();
     }
 }

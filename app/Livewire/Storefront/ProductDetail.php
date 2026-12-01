@@ -633,6 +633,10 @@ class ProductDetail extends Component
         app(FlashSalePricing::class)->primeFor([$this->product, ...$relatedProducts, ...$frequentlyBoughtTogether, ...$recentlyViewed]);
         $mixMatchPricing = app(MixMatchPricing::class);
         $mixMatchPricing->primeFor([$this->product, ...$relatedProducts]);
+        $mixMatchOffer = $mixMatchPricing->offerFor($this->product);
+        $mixMatchCartGroup = $mixMatchOffer !== null
+            ? collect(app(CartSessionService::class)->offerGroups())->firstWhere('offer_id', $mixMatchOffer->id)
+            : null;
 
         return view('livewire.storefront.product-detail', [
             'isWholesaleUser' => $isWholesaleUser,
@@ -642,7 +646,8 @@ class ProductDetail extends Component
             'wholesalePrice' => $wholesalePrice,
             'wholesaleTiers' => $wholesaleTiers,
             'wholesaleMinimum' => $wholesaleMinimum,
-            'mixMatchOffer' => $mixMatchPricing->offerFor($this->product),
+            'mixMatchOffer' => $mixMatchOffer,
+            'mixMatchCartGroup' => $mixMatchCartGroup,
             'totalReviews' => $totalReviews,
             'averageRating' => $averageRating,
             'ratingDistribution' => $ratingDistribution,
