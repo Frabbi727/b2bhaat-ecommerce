@@ -11,6 +11,7 @@ use App\Filament\Admin\Resources\MixMatchOffers\Pages\ViewMixMatchOffer;
 use App\Models\Category;
 use App\Models\MixMatchOffer;
 use App\Models\Product;
+use App\Models\ProductPrice;
 use App\Models\Role;
 use App\Models\SalesChannel;
 use App\Models\SellerProfile;
@@ -198,5 +199,36 @@ class AdminMixMatchOffersTest extends TestCase
         $this->assertFalse(MixMatchOfferResource::canAccess());
         $this->get(MixMatchOfferResource::getUrl('index'))->assertForbidden();
         $this->get(MixMatchOfferResource::getUrl('view', ['record' => $offer]))->assertForbidden();
+    }
+
+    public function test_admin_view_page_shows_detailed_taka_price_impact(): void
+    {
+        $product = Product::create([
+            'seller_id' => $this->seller->id,
+            'category_id' => $this->category->id,
+            'sales_channel_id' => SalesChannel::where('slug', SalesChannel::RETAIL)->firstOrFail()->id,
+            'unit_id' => Unit::where('symbol', 'pc')->firstOrFail()->id,
+            'title' => 'Linen Shirt',
+            'slug' => 'linen-shirt',
+            'description' => 'x',
+            'is_active' => true,
+            'is_approved' => true,
+        ]);
+        $this->approveProducts($product);
+        ProductPrice::create([
+            'product_id' => $product->id,
+            'sales_channel_id' => SalesChannel::where('slug', SalesChannel::RETAIL)->firstOrFail()->id,
+            'min_quantity' => 1,
+            'unit_price' => 200,
+        ]);
+
+        $offer = $this->makeOffer($this->seller, 'Linen Deal');
+
+        Livewire::test(ViewMixMatchOffer::class, ['record' => $offer->id])
+            ->assertSee('Linen Shirt')
+            ->assertSee('৳200.00')
+            ->assertSee('৳190.00')
+            ->assertSee('৳1,900.00')
+            ->assertSee('saves ৳100.00');
     }
 }

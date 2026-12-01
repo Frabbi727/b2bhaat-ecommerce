@@ -79,9 +79,14 @@
                                         <span class="px-1.5 py-0.5 rounded text-[11px] font-bold uppercase tracking-wide bg-emerald-50 text-emerald-700">Wholesale</span>
                                     @endif
                                 </div>
-                                <p class="mt-0.5 text-xs font-semibold text-slate-700 tabular-nums">{{ $group['quantity'] }} eligible units{{ $showsPercent ? ' · '.$groupPercent.'% off' : '' }}</p>
+                                <p class="mt-0.5 text-xs font-semibold text-slate-700 tabular-nums">
+                                    {{ $group['quantity'] }} eligible units{{ $showsPercent ? ' · '.$groupPercent.'% off' : '' }}
+                                    @if ($group['saving'] > 0)
+                                        <span class="text-emerald-700">· You save ৳{{ number_format($group['saving'], 2) }}</span>
+                                    @endif
+                                </p>
                             </div>
-                            <a href="{{ route('catalog.index', ['offer' => $group['offer_id']]) }}" class="shrink-0 text-xs font-bold text-indigo-600 hover:text-indigo-800 hover:underline">See eligible products &rarr;</a>
+                            <a href="{{ route('mix-match.show', $group['offer_id']) }}" class="shrink-0 text-xs font-bold text-indigo-600 hover:text-indigo-800 hover:underline">See eligible products &rarr;</a>
                         </div>
                         <div class="w-full bg-white rounded-full h-2 overflow-hidden" role="meter" aria-label="Units towards the next discount" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ $groupProgress }}">
                             <div class="h-2 rounded-full transition-all duration-500 {{ $group['next_min_quantity'] ? 'bg-indigo-600' : 'bg-emerald-500' }}" style="width: {{ $groupProgress }}%"></div>
@@ -96,7 +101,10 @@
                     </div>
                 @endforeach
 
-                @php $shortfallShown = []; @endphp
+                @php
+                    $shortfallShown = [];
+                    $offerNames = collect($offerGroups)->pluck('name', 'offer_id');
+                @endphp
                 @foreach ($items as $item)
                     @php
                         $lineTotal = $item['unit_price'] * $item['quantity'];
@@ -149,6 +157,20 @@
                                     <p class="inline-flex items-center gap-1 text-xs font-semibold text-rose-700">
                                         <x-storefront.icon name="bolt" class="w-3.5 h-3.5" />
                                         Flash deal price · you save <span class="tabular-nums">৳{{ number_format(($flashOriginalPrice - $item['unit_price']) * $item['quantity'], 0) }}</span>
+                                    </p>
+                                @elseif ($offerOriginalPrice)
+                                    <p class="inline-flex flex-wrap items-center gap-1.5 text-xs font-semibold text-emerald-700">
+                                        <span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-bold">
+                                            Mix &amp; Match: {{ $offerNames[$item['mix_match_offer_id']] ?? 'Offer' }} ({{ \App\Services\Promotions\MixMatchPricing::formatPercent($item['mix_match_percent']) }}% off)
+                                        </span>
+                                        <span class="tabular-nums">you save ৳{{ number_format(($offerOriginalPrice - $item['unit_price']) * $item['quantity'], 2) }}</span>
+                                    </p>
+                                @elseif (($item['mix_match_offer_id'] ?? null) !== null)
+                                    <p class="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-700">
+                                        <span class="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-100 text-[10px] font-bold">
+                                            Mix &amp; Match: {{ $offerNames[$item['mix_match_offer_id']] ?? 'Offer' }}
+                                        </span>
+                                        <span>counts toward discount target</span>
                                     </p>
                                 @endif
 

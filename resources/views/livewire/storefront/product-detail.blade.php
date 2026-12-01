@@ -375,17 +375,52 @@
             </div>
 
             @if ($mixMatchOffer)
+            @php
+                $mixMatchPricingService = app(\App\Services\Promotions\MixMatchPricing::class);
+                $mixMatchBasePrice = (float) ($retailPrice?->unit_price ?? $wholesalePrice?->unit_price ?? $this->product->regular_price ?? 0);
+            @endphp
             <!-- Mix & Match offer: tiers over the store's eligible products together -->
             <div class="p-4 rounded-2xl bg-indigo-50/60 border border-indigo-100 space-y-3">
-                <div class="flex flex-wrap items-center gap-2">
-                    <span class="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold">Mix &amp; Match</span>
-                    <span class="text-xs font-bold text-slate-900">{{ $mixMatchOffer->name }}</span>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <span class="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold">Mix &amp; Match</span>
+                        <span class="text-xs font-bold text-slate-900">{{ $mixMatchOffer->name }}</span>
+                    </div>
+                    @if ($mixMatchCartGroup)
+                        <span class="text-[11px] font-semibold text-indigo-700 tabular-nums">
+                            {{ $mixMatchCartGroup['quantity'] }} in cart
+                        </span>
+                    @endif
                 </div>
+
+                @if ($mixMatchCartGroup)
+                    @php
+                        $mmProgress = $mixMatchCartGroup['next_min_quantity']
+                            ? min(100, (int) round(100 * $mixMatchCartGroup['quantity'] / $mixMatchCartGroup['next_min_quantity']))
+                            : 100;
+                    @endphp
+                    <div class="rounded-xl bg-white/90 border border-indigo-100 p-2.5 space-y-1.5">
+                        <div class="w-full bg-indigo-100 rounded-full h-1.5 overflow-hidden">
+                            <div class="h-1.5 rounded-full transition-all duration-500 {{ $mixMatchCartGroup['next_min_quantity'] ? 'bg-indigo-600' : 'bg-emerald-500' }}" style="width: {{ $mmProgress }}%"></div>
+                        </div>
+                        <p class="text-[11px] font-semibold {{ $mixMatchCartGroup['next_min_quantity'] ? 'text-indigo-900' : 'text-emerald-700' }} tabular-nums">
+                            @if ($mixMatchCartGroup['next_min_quantity'])
+                                You have {{ $mixMatchCartGroup['quantity'] }} pcs in cart — add {{ $mixMatchCartGroup['units_to_next'] }} more to get {{ \App\Services\Promotions\MixMatchPricing::formatPercent($mixMatchCartGroup['next_percent']) }}% off
+                            @else
+                                Top discount unlocked in cart: {{ \App\Services\Promotions\MixMatchPricing::formatPercent($mixMatchCartGroup['percent']) }}% off
+                            @endif
+                        </p>
+                    </div>
+                @endif
+
                 <table class="w-full text-left text-xs bg-white rounded-xl border border-indigo-100 overflow-hidden">
                     <thead class="bg-indigo-50 text-slate-600 font-semibold">
                         <tr>
                             <th class="px-3 py-2">Quantity</th>
                             <th class="px-3 py-2 text-right">Discount</th>
+                            @if ($mixMatchBasePrice > 0)
+                                <th class="px-3 py-2 text-right">Your price</th>
+                            @endif
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-indigo-50">
@@ -393,13 +428,18 @@
                             <tr>
                                 <td class="px-3 py-2 font-semibold text-slate-800 tabular-nums">{{ $offerTier->min_quantity }}+</td>
                                 <td class="px-3 py-2 text-right font-black text-indigo-900 tabular-nums">{{ \App\Services\Promotions\MixMatchPricing::formatPercent($offerTier->discount_percent) }}% OFF</td>
+                                @if ($mixMatchBasePrice > 0)
+                                    <td class="px-3 py-2 text-right font-bold text-emerald-700 tabular-nums">
+                                        ৳{{ number_format($mixMatchPricingService->discountedPrice($mixMatchBasePrice, (float) $offerTier->discount_percent), 2) }}
+                                    </td>
+                                @endif
                             </tr>
                         @endforeach
                     </tbody>
                 </table>
                 <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
                     <p class="text-slate-600">Mix any eligible products from this store to reach a tier.</p>
-                    <a href="{{ route('catalog.index', ['offer' => $mixMatchOffer->id]) }}" class="font-bold text-indigo-600 hover:text-indigo-800 hover:underline">See eligible products &rarr;</a>
+                    <a href="{{ route('mix-match.show', $mixMatchOffer) }}" class="font-bold text-indigo-600 hover:text-indigo-800 hover:underline">See eligible products &rarr;</a>
                 </div>
             </div>
             @endif

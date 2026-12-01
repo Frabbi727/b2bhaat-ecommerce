@@ -17,6 +17,7 @@ use App\Models\User;
 use App\Services\Formatting\Money;
 use App\Services\Promotions\MixMatchOfferService;
 use App\Services\Promotions\MixMatchPerformance;
+use App\Services\Promotions\MixMatchPreview;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Textarea;
@@ -31,6 +32,7 @@ use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\HtmlString;
 use UnitEnum;
 use WeakMap;
 
@@ -90,50 +92,16 @@ class MixMatchOfferResource extends Resource
     {
         return $schema
             ->components([
-                Section::make('Offer')
-                    ->schema([
-                        TextEntry::make('name'),
-                        TextEntry::make('status')
-                            ->badge()
-                            ->state(fn (MixMatchOffer $record): string => SellerMixMatchOfferResource::statusLabel($record))
-                            ->color(fn (string $state): string => SellerMixMatchOfferResource::statusColor($state)),
-                        TextEntry::make('seller_name')
-                            ->label('Seller')
-                            ->state(fn (MixMatchOffer $record): string => static::sellerName($record)),
-                        TextEntry::make('description')->placeholder('-'),
-                        TextEntry::make('scope_summary')
-                            ->label('Covers')
-                            ->state(fn (MixMatchOffer $record): string => static::scopeSummary($record)),
-                        TextEntry::make('tiers_summary')
-                            ->label('Discount steps')
-                            ->state(fn (MixMatchOffer $record): string => SellerMixMatchOfferResource::tiersSummary($record)),
-                        TextEntry::make('starts_at')->label('Starts')->dateTime('d M Y, g:i A'),
-                        TextEntry::make('ends_at')->label('Ends')->dateTime('d M Y, g:i A')->placeholder('No end date'),
-                        TextEntry::make('is_active')
-                            ->label('Seller has it switched')
-                            ->state(fn (MixMatchOffer $record): string => $record->is_active ? 'On' : 'Off'),
-                        TextEntry::make('reviewer')
-                            ->label('Reviewed')
-                            ->state(fn (MixMatchOffer $record): string => $record->reviewed_at === null
-                                ? 'Not yet'
-                                : $record->reviewed_at->format('d M Y, g:i A').' by '.(User::query()->whereKey($record->reviewed_by)->value('name') ?? 'an admin'))
-                            ->visible(fn (MixMatchOffer $record): bool => $record->reviewed_at !== null),
-                        TextEntry::make('rejection_reason')
-                            ->label('Why it was not approved')
-                            ->visible(fn (MixMatchOffer $record): bool => $record->approval_status === MixMatchApprovalStatus::Rejected && filled($record->rejection_reason)),
-                        TextEntry::make('suspension_reason')
-                            ->label('Why it was suspended')
-                            ->visible(fn (MixMatchOffer $record): bool => $record->suspended_at !== null && filled($record->suspension_reason)),
-                    ])
-                    ->columns(2),
-
-                Section::make('Eligible products')
-                    ->description('The seller\'s products this offer covers right now (first 25).')
-                    ->schema([
-                        TextEntry::make('eligible_products')
-                            ->hiddenLabel()
-                            ->state(fn (MixMatchOffer $record): string => static::eligibleProductTitles($record)),
-                    ]),
+                TextEntry::make('status_banner')
+                    ->hiddenLabel()
+                    ->state(fn (MixMatchOffer $record): HtmlString => new HtmlString(
+                        '<div class="overflow-hidden rounded-xl border border-gray-200 dark:border-white/10">'
+                        .view('filament.seller.partials.status-banner', [
+                            'summary' => app(MixMatchPreview::class)->adminBannerSummary($record),
+                        ])->render()
+                        .'</div>'
+                    ))
+                    ->columnSpanFull(),
 
                 Section::make('Performance')
                     ->description('Cancelled orders are not counted. A high returned-units figure can mean buyers are gaming the discount.')
@@ -155,7 +123,21 @@ class MixMatchOfferResource extends Resource
                             ->state(fn (MixMatchOffer $record): int => static::performance($record)['returned_units'])
                             ->color(fn (MixMatchOffer $record): ?string => static::performance($record)['returned_units'] > 0 ? 'warning' : null),
                     ])
-                    ->columns(['default' => 2, 'md' => 5]),
+                    ->columns(['default' => 2, 'md' => 5])
+                    ->columnSpanFull(),
+
+                Section::make('Offer details & price impact')
+                    ->description('Exact taka (৳) prices and buyer savings per product so you can review the discount depth.')
+                    ->schema([
+                        TextEntry::make('offer_preview')
+                            ->hiddenLabel()
+                            ->state(fn (MixMatchOffer $record): HtmlString => new HtmlString(
+                                view('filament.mix-match.offer-preview', [
+                                    'preview' => app(MixMatchPreview::class)->fromRecord($record),
+                                ])->render()
+                            )),
+                    ])
+                    ->columnSpanFull(),
             ]);
     }
 

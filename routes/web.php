@@ -16,6 +16,8 @@ use App\Livewire\Storefront\CustomerRfqs;
 use App\Livewire\Storefront\CustomerWishlist;
 use App\Livewire\Storefront\FlashSaleIndex;
 use App\Livewire\Storefront\FlashSaleShow;
+use App\Livewire\Storefront\MixMatchIndex;
+use App\Livewire\Storefront\MixMatchShow;
 use App\Livewire\Storefront\OrderTracking;
 use App\Livewire\Storefront\ProductCatalog;
 use App\Livewire\Storefront\ProductDetail;
@@ -39,6 +41,8 @@ Route::get('/store/{slug}', SellerStore::class)->name('store.show');
 Route::get('/product/{slug}', ProductDetail::class)->name('catalog.show');
 Route::get('/flash-sales', FlashSaleIndex::class)->name('flash-sales.index');
 Route::get('/flash-sales/{slug}', FlashSaleShow::class)->name('flash-sales.show');
+Route::get('/mix-match', MixMatchIndex::class)->name('mix-match.index');
+Route::get('/mix-match/{offer}', MixMatchShow::class)->name('mix-match.show');
 Route::get('/cart', CartComponent::class)->name('cart.index');
 Route::get('/checkout', CheckoutComponent::class)->name('checkout.index');
 Route::middleware('throttle:public-lookup')->group(function () {

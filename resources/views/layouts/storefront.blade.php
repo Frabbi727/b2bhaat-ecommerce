@@ -318,6 +318,11 @@
                         <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4.5 13.5H11L10 22l8.5-11.5H12L13 2z"/></svg>
                         Flash Deals
                     </a>
+                    @if (\App\Models\MixMatchOffer::query()->live()->exists())
+                        <a href="{{ route('mix-match.index') }}" class="inline-flex items-center gap-1.5 h-9 px-2.5 rounded-lg {{ request()->routeIs('mix-match.*') ? 'bg-indigo-50 text-indigo-700' : 'text-indigo-600 hover:bg-indigo-50' }} transition">
+                            Mix &amp; Match
+                        </a>
+                    @endif
                     <a href="{{ route('wholesale.upgrade') }}" class="hidden sm:inline-flex items-center h-9 px-2.5 rounded-lg text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition">
                         Wholesale Prices
                     </a>
@@ -449,6 +454,7 @@
                         <li><a href="{{ route('catalog.index', ['category' => $fc->id]) }}" class="hover:text-white transition">{{ $fc->name }}</a></li>
                     @endforeach
                     <li><a href="{{ route('flash-sales.index') }}" class="hover:text-white transition">Flash Deals</a></li>
+                    <li><a href="{{ route('mix-match.index') }}" class="hover:text-white transition">Mix &amp; Match</a></li>
                     <li><a href="{{ route('catalog.index') }}#all-products" class="hover:text-white transition font-semibold text-indigo-300">View All Categories &rarr;</a></li>
                 </ul>
             </div>

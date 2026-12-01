@@ -423,6 +423,60 @@
             </div>
         @endif
 
+        @if ($selectedOffer)
+            @php
+                $selectedOffer->loadMissing(['tiers', 'seller.sellerProfile']);
+                $selectedOfferGroup = collect(app(\App\Services\Cart\CartSessionService::class)->offerGroups())->firstWhere('offer_id', $selectedOffer->id);
+                $selectedOfferProgress = $selectedOfferGroup
+                    ? ($selectedOfferGroup['next_min_quantity'] ? min(100, (int) round(100 * $selectedOfferGroup['quantity'] / $selectedOfferGroup['next_min_quantity'])) : 100)
+                    : 0;
+            @endphp
+            <div class="mb-6 p-4 sm:p-5 rounded-2xl bg-indigo-50/70 border border-indigo-100 space-y-3">
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                    <div class="min-w-0">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="px-2 py-0.5 rounded bg-indigo-600 text-white text-[11px] font-bold">Mix &amp; Match</span>
+                            <h2 class="text-base font-bold text-slate-900">{{ $selectedOffer->name }}</h2>
+                            <span class="text-xs font-medium text-slate-500">by {{ $selectedOffer->seller?->sellerProfile?->store_name ?? $selectedOffer->seller?->name }}</span>
+                        </div>
+                        @if (filled($selectedOffer->description))
+                            <p class="mt-1 text-xs text-slate-600">{{ $selectedOffer->description }}</p>
+                        @else
+                            <p class="mt-1 text-xs text-slate-600">Mix any of the products below in your cart to unlock these discounts together.</p>
+                        @endif
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        @foreach ($selectedOffer->tiers as $offerTier)
+                            <span class="px-2.5 py-1 rounded-lg bg-white border border-indigo-100 text-xs font-bold text-indigo-900 tabular-nums">
+                                {{ $offerTier->min_quantity }}+ pcs: {{ \App\Services\Promotions\MixMatchPricing::formatPercent($offerTier->discount_percent) }}% off
+                            </span>
+                        @endforeach
+                    </div>
+                </div>
+
+                @if ($selectedOfferGroup)
+                    <div class="pt-2 border-t border-indigo-100 flex flex-wrap items-center justify-between gap-3">
+                        <div class="flex-1 min-w-[220px] space-y-1.5">
+                            <div class="w-full bg-white rounded-full h-2 overflow-hidden">
+                                <div class="h-2 rounded-full transition-all duration-500 {{ $selectedOfferGroup['next_min_quantity'] ? 'bg-indigo-600' : 'bg-emerald-500' }}" style="width: {{ $selectedOfferProgress }}%"></div>
+                            </div>
+                            <p class="text-xs font-semibold {{ $selectedOfferGroup['next_min_quantity'] ? 'text-indigo-900' : 'text-emerald-700' }} tabular-nums">
+                                @if ($selectedOfferGroup['next_min_quantity'])
+                                    In cart: {{ $selectedOfferGroup['quantity'] }} pcs · Add {{ $selectedOfferGroup['units_to_next'] }} more to get {{ \App\Services\Promotions\MixMatchPricing::formatPercent($selectedOfferGroup['next_percent']) }}% off
+                                @else
+                                    In cart: {{ $selectedOfferGroup['quantity'] }} pcs · Top discount unlocked ({{ \App\Services\Promotions\MixMatchPricing::formatPercent($selectedOfferGroup['percent']) }}% off)
+                                @endif
+                            </p>
+                        </div>
+                        <a href="{{ route('cart.index') }}" class="shrink-0 px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 transition">
+                            View cart &rarr;
+                        </a>
+                    </div>
+                @endif
+            </div>
+        @endif
+
         <!-- Active filters: each one removable on its own -->
         @if ($isFiltering)
             <div class="mb-5 flex flex-wrap items-center gap-2 text-xs">

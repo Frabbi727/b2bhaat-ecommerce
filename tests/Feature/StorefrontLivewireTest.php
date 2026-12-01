@@ -8,6 +8,8 @@ use App\Livewire\Storefront\ProductDetail;
 use App\Models\Order;
 use App\Models\PaymentMethod;
 use App\Models\Product;
+use App\Models\Role;
+use App\Models\SellerProfile;
 use App\Models\SellerWallet;
 use App\Models\User;
 use App\Services\Cart\CartSessionService;
@@ -120,5 +122,24 @@ class StorefrontLivewireTest extends TestCase
         // Check seller wallet escrow hold
         $sellerWallet->refresh();
         $this->assertEquals($initialHeld + 450.00, (float) $sellerWallet->escrow_held_balance);
+    }
+
+    public function test_verified_merchant_with_zero_products_is_hidden_from_homepage_factories(): void
+    {
+        $emptySeller = User::factory()->create([
+            'role_id' => Role::where('slug', 'seller')->firstOrFail()->id,
+            'is_active' => true,
+        ]);
+
+        SellerProfile::create([
+            'user_id' => $emptySeller->id,
+            'store_name' => 'Empty Verified Store',
+            'store_slug' => 'empty-verified-store',
+            'is_approved' => true,
+            'trade_license_number' => 'TRAD/EMPTY/001',
+        ]);
+
+        Livewire::test(ProductCatalog::class)
+            ->assertDontSee('Empty Verified Store');
     }
 }
