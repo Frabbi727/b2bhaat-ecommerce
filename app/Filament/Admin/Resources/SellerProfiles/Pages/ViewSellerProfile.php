@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Admin\Resources\SellerProfiles\Pages;
 
+use App\Filament\Admin\Resources\SellerProfiles\RelationManagers\MoneyHistoryRelationManager;
 use App\Filament\Admin\Resources\SellerProfiles\RelationManagers\NotesRelationManager;
 use App\Filament\Admin\Resources\SellerProfiles\SellerProfileResource;
 use App\Filament\Admin\Support\SellerDecisionActions;
@@ -264,6 +265,16 @@ class ViewSellerProfile extends ViewRecord
     public function notesTabKey(): ?string
     {
         $key = array_search(NotesRelationManager::class, $this->getRelationManagers(), true);
+
+        return $key === false ? null : (string) $key;
+    }
+
+    /**
+     * The tab key of the Money history tab, for links that open the seller details page on that tab.
+     */
+    public static function moneyHistoryTabKey(): ?string
+    {
+        $key = array_search(MoneyHistoryRelationManager::class, SellerProfileResource::getRelations(), true);
 
         return $key === false ? null : (string) $key;
     }

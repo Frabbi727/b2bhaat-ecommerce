@@ -8,8 +8,10 @@ use App\Filament\Admin\Resources\AccountingJournalEntries\AccountingJournalEntry
 use App\Filament\Admin\Resources\AccountingJournalEntries\Actions\RecordRunningCostAction;
 use App\Filament\Admin\Resources\Refunds\RefundResource;
 use App\Filament\Admin\Resources\SellerMonetization\SellerMonetizationResource;
+use App\Filament\Admin\Resources\SellerProfiles\SellerProfileResource;
 use App\Filament\Admin\Resources\WalletTransactions\WalletTransactionResource;
 use App\Models\Accounting\AccountingAccount;
+use App\Models\SellerProfile;
 use App\Services\Accounting\MoneyOverviewService;
 use App\Services\Accounting\RunningCostService;
 use BackedEnum;
@@ -187,7 +189,13 @@ class MoneyOverviewPage extends Page
 
     public function sellerUrl(int $sellerId): string
     {
-        return SellerMoneyPage::getUrl(['seller' => $sellerId]);
+        $profile = SellerProfile::query()->where('user_id', $sellerId)->first();
+
+        if ($profile === null) {
+            return MoneyOverviewPage::getUrl();
+        }
+
+        return SellerProfileResource::getUrl($profile->is_approved ? 'view' : 'edit', ['record' => $profile]);
     }
 
     public function payoutsUrl(): string

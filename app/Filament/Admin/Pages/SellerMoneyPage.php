@@ -4,27 +4,20 @@ declare(strict_types=1);
 
 namespace App\Filament\Admin\Pages;
 
-use App\Filament\Admin\Resources\AccountingJournalEntries\AccountingJournalEntryResource;
-use App\Filament\Admin\Resources\SellerMonetization\SellerMonetizationResource;
-use App\Models\User;
-use App\Services\Accounting\SellerMoneyService;
+use App\Filament\Admin\Resources\SellerProfiles\Pages\ViewSellerProfile;
+use App\Filament\Admin\Resources\SellerProfiles\SellerProfileResource;
+use App\Models\SellerProfile;
 use Filament\Pages\Page;
 
 /**
- * F5 (2026-11-20 finance audit): one seller's money on one admin page, opened from the seller list or the Money
- * page. What we owe them and what they owe us are never mixed.
+ * Old per-seller money page. The money history now lives on the seller details page, so old links and bookmarks
+ * land on its Money history tab. Applicants have no details page and go to their profile form instead.
  */
 class SellerMoneyPage extends Page
 {
     protected static ?string $slug = 'sellers/{seller}/money';
 
     protected static bool $shouldRegisterNavigation = false;
-
-    protected string $view = 'filament.admin.pages.seller-money-page';
-
-    public int $sellerId;
-
-    public int $limit = 50;
 
     public static function canAccess(): bool
     {
@@ -35,57 +28,17 @@ class SellerMoneyPage extends Page
 
     public function mount(int|string $seller): void
     {
-        $user = User::query()->whereKey($seller)->whereHas('sellerProfile')->first();
-        abort_if($user === null, 404);
+        $profile = SellerProfile::query()->where('user_id', $seller)->first();
+        abort_if($profile === null, 404);
 
-        $this->sellerId = (int) $user->getKey();
-    }
+        if (! $profile->is_approved) {
+            $this->redirect(SellerProfileResource::getUrl('edit', ['record' => $profile]));
 
-    public function getTitle(): string
-    {
-        return 'Money: '.$this->sellerName();
-    }
+            return;
+        }
 
-    public function sellerName(): string
-    {
-        $user = User::query()->with('sellerProfile:id,user_id,store_name')->find($this->sellerId, ['id', 'name']);
+        $tab = ViewSellerProfile::moneyHistoryTabKey();
 
-        return $user?->sellerProfile?->store_name ?: (string) $user?->name;
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    public function getSummary(): array
-    {
-        return app(SellerMoneyService::class)->summary($this->sellerId);
-    }
-
-    /**
-     * @return list<array<string, mixed>>
-     */
-    public function getTimeline(): array
-    {
-        return app(SellerMoneyService::class)->timeline($this->sellerId, $this->limit + 1);
-    }
-
-    public function showMore(): void
-    {
-        $this->limit += 50;
-    }
-
-    public function entryUrl(int $entryId): string
-    {
-        return AccountingJournalEntryResource::getUrl('view', ['record' => $entryId]);
-    }
-
-    public function allEntriesUrl(): string
-    {
-        return AccountingJournalEntryResource::getUrl('index', ['filters' => ['seller' => ['value' => $this->sellerId]]]);
-    }
-
-    public function billsUrl(): string
-    {
-        return SellerMonetizationResource::getUrl('index');
+        $this->redirect(SellerProfileResource::getUrl('view', ['record' => $profile] + ($tab === null ? [] : ['relation' => $tab])));
     }
 }

@@ -6,6 +6,7 @@ namespace Tests\Feature\Sellers;
 
 use App\DTOs\Accounting\JournalEntryData;
 use App\DTOs\Accounting\JournalLineData;
+use App\Filament\Admin\Pages\SellerMoneyPage;
 use App\Filament\Admin\Resources\SellerProfiles\Pages\EditSellerProfile;
 use App\Filament\Admin\Resources\SellerProfiles\Pages\ViewSellerProfile;
 use App\Filament\Admin\Resources\SellerProfiles\SellerProfileResource;
@@ -242,5 +243,33 @@ class SellerDetailsPageTest extends TestCase
             ->assertSee('"'.SellerProfileResource::getUrl('edit', ['record' => $applicant]).'"', false)
             ->assertDontSee('"'.SellerProfileResource::getUrl('view', ['record' => $applicant]).'"', false)
             ->assertDontSee('/sellers/'.$this->seller->id.'/money', false);
+    }
+
+    public function test_old_money_url_redirects_to_money_history_tab(): void
+    {
+        $tab = ViewSellerProfile::moneyHistoryTabKey();
+        $this->assertNotNull($tab);
+
+        $this->get(SellerMoneyPage::getUrl(['seller' => $this->seller->id]))
+            ->assertRedirect(SellerProfileResource::getUrl('view', ['record' => $this->profile, 'relation' => $tab]));
+    }
+
+    public function test_old_money_url_sends_an_applicant_to_the_profile_form(): void
+    {
+        $applicantUser = User::factory()->create();
+        $applicant = SellerProfile::create([
+            'user_id' => $applicantUser->id,
+            'store_name' => 'New Applicant',
+            'store_slug' => 'new-applicant',
+            'is_approved' => false,
+        ]);
+
+        $this->get(SellerMoneyPage::getUrl(['seller' => $applicantUser->id]))
+            ->assertRedirect(SellerProfileResource::getUrl('edit', ['record' => $applicant]));
+    }
+
+    public function test_old_money_url_404s_for_a_non_seller(): void
+    {
+        $this->get(SellerMoneyPage::getUrl(['seller' => User::factory()->create()->id]))->assertNotFound();
     }
 }

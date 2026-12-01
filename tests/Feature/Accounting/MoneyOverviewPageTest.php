@@ -8,6 +8,9 @@ use App\DTOs\Accounting\JournalEntryData;
 use App\DTOs\Accounting\JournalLineData;
 use App\Filament\Admin\Pages\MoneyOverviewPage;
 use App\Filament\Admin\Pages\SellerMoneyPage;
+use App\Filament\Admin\Resources\SellerProfiles\Pages\ViewSellerProfile;
+use App\Filament\Admin\Resources\SellerProfiles\RelationManagers\MoneyHistoryRelationManager;
+use App\Filament\Admin\Resources\SellerProfiles\SellerProfileResource;
 use App\Models\Role;
 use App\Models\SellerInvoice;
 use App\Models\SellerProfile;
@@ -20,6 +23,7 @@ use Database\Seeders\AccountingChartOfAccountsSeeder;
 use Database\Seeders\SystemLookupSeeder;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Tests\TestCase;
 
@@ -189,15 +193,30 @@ class MoneyOverviewPageTest extends TestCase
         $this->assertSame(900.0, $timeline[0]['balance_after']);
         $this->assertSame(900.0, $timeline[1]['change']);
 
-        $this->get(SellerMoneyPage::getUrl(['seller' => $this->owed->id]))
-            ->assertOk()
-            ->assertSee('Money: Owed Store')
+        $tab = ViewSellerProfile::moneyHistoryTabKey();
+        foreach ([$this->owed, $this->owing] as $seller) {
+            $this->get(SellerMoneyPage::getUrl(['seller' => $seller->id]))
+                ->assertRedirect(SellerProfileResource::getUrl('view', ['record' => $seller->sellerProfile, 'relation' => $tab]));
+        }
+
+        $this->moneyHistoryTab($this->owed)
             ->assertSee('Released after the 48-hour check');
 
-        $this->get(SellerMoneyPage::getUrl(['seller' => $this->owing->id]))
-            ->assertOk()
-            ->assertSee('Overdue since')
-            ->assertSee('Already counted in their balance below zero');
+        // Their plan fee is overdue and counted; the commission bill is already in the balance, so it is not added
+        $summary = app(SellerMoneyService::class)->summary($this->owing->id);
+        $this->assertSame(1, collect($summary['bills'])->where('is_overdue', true)->count());
+        $this->assertSame(380.0, $summary['they_owe_us']['total']);
+
+        Livewire::test(ViewSellerProfile::class, ['record' => $this->owing->sellerProfile->getRouteKey()])
+            ->assertSee('1 overdue');
+    }
+
+    private function moneyHistoryTab(User $seller): Testable
+    {
+        return Livewire::test(MoneyHistoryRelationManager::class, [
+            'ownerRecord' => $seller->sellerProfile,
+            'pageClass' => ViewSellerProfile::class,
+        ]);
     }
 
     public function test_sellers_and_buyers_cannot_open_the_money_pages(): void
