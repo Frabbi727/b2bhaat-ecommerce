@@ -8,13 +8,17 @@ use App\Models\Category;
 use App\Models\Product;
 use App\Models\Role;
 use App\Models\SalesChannel;
+use App\Models\SellerAdminNote;
 use App\Models\SellerPlan;
 use App\Models\SellerProfile;
 use App\Models\SellerSubscription;
+use App\Models\SellerSuspensionEvent;
 use App\Models\Unit;
 use App\Models\User;
 use App\Services\Monetization\MonetizationSuspensionService;
+use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Tests\TestCase;
 
 class SellerSuspensionAndRestorationTest extends TestCase
@@ -183,5 +187,44 @@ class SellerSuspensionAndRestorationTest extends TestCase
 
         $this->assertEquals('active', $this->profile->fresh()->monetization_status);
         $this->assertEquals(1, Product::sellable()->where('seller_id', $this->seller->id)->count());
+    }
+
+    public function test_suspending_a_seller_already_suspended_is_refused(): void
+    {
+        $service = app(MonetizationSuspensionService::class);
+        $service->suspendSeller($this->seller, 'First suspension');
+
+        try {
+            $service->suspendSeller($this->seller->fresh(), 'Second suspension');
+            $this->fail('A second suspension should be refused.');
+        } catch (DomainException $exception) {
+            $this->assertSame('This seller is already suspended.', $exception->getMessage());
+        }
+
+        $this->assertSame(1, SellerSuspensionEvent::where('seller_id', $this->seller->id)->count());
+        $this->assertSame(1, SellerAdminNote::where('seller_id', $this->seller->id)->where('kind', SellerAdminNote::KIND_SUSPENDED)->count());
+    }
+
+    public function test_an_expired_grace_is_extended_from_today(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-15 12:00:00', 'UTC'));
+        $subscription = SellerSubscription::where('seller_id', $this->seller->id)->sole();
+        $subscription->update(['status' => SellerSubscription::STATUS_GRACE_PERIOD, 'grace_period_ends_at' => now()->subDays(5)]);
+
+        $endsAt = app(MonetizationSuspensionService::class)->extendGrace($this->seller, 3);
+
+        $this->assertSame('2026-12-18 12:00:00', $endsAt->copy()->utc()->toDateTimeString());
+        $this->assertSame('2026-12-18 12:00:00', $subscription->fresh()->grace_period_ends_at->copy()->utc()->toDateTimeString());
+    }
+
+    public function test_a_running_grace_is_extended_from_its_end(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-15 12:00:00', 'UTC'));
+        $subscription = SellerSubscription::where('seller_id', $this->seller->id)->sole();
+        $subscription->update(['status' => SellerSubscription::STATUS_GRACE_PERIOD, 'grace_period_ends_at' => now()->addDays(2)]);
+
+        $endsAt = app(MonetizationSuspensionService::class)->extendGrace($this->seller, 3);
+
+        $this->assertSame('2026-12-20 12:00:00', $endsAt->copy()->utc()->toDateTimeString());
     }
 }

@@ -176,10 +176,19 @@ class SellerDecisionActions
                     ->maxLength(500),
             ])
             ->action(function (SellerProfile $record, array $data): void {
-                if ($record->user) {
-                    app(MonetizationSuspensionService::class)->suspendSeller($record->user, $data['reason'], auth()->user());
-                    Notification::make()->title('Seller successfully suspended')->success()->send();
+                if (! $record->user) {
+                    return;
                 }
+
+                try {
+                    app(MonetizationSuspensionService::class)->suspendSeller($record->user, $data['reason'], auth()->user());
+                } catch (DomainException $exception) {
+                    Notification::make()->title($exception->getMessage())->warning()->send();
+
+                    return;
+                }
+
+                Notification::make()->title('Seller successfully suspended')->success()->send();
             });
     }
 
@@ -223,8 +232,8 @@ class SellerDecisionActions
     }
 
     /**
-     * Texts the seller a payment reminder the admin can edit first. Once a reminder went out in the last 24 hours the
-     * button stays visible but disabled, saying when it was sent.
+     * Texts the seller a payment reminder the admin can edit first. Once a reminder went out in the last 24 hours, or
+     * when the seller owes us but has no valid phone number, the button stays visible but disabled, saying why.
      */
     public static function sendReminder(): Action
     {
@@ -233,14 +242,19 @@ class SellerDecisionActions
             ->icon(Heroicon::OutlinedChatBubbleLeftEllipsis)
             ->color('warning')
             ->visible(fn (SellerProfile $record): bool => $record->user !== null
-                && (app(SellerPaymentReminder::class)->canSend($record->user) || app(SellerPaymentReminder::class)->isRateLimited($record->user)))
+                && (app(SellerPaymentReminder::class)->canSend($record->user)
+                    || app(SellerPaymentReminder::class)->isRateLimited($record->user)
+                    || app(SellerPaymentReminder::class)->isMissingPhone($record->user)))
             ->disabled(fn (SellerProfile $record): bool => $record->user === null || ! app(SellerPaymentReminder::class)->canSend($record->user))
             ->tooltip(function (SellerProfile $record): ?string {
                 $reminder = app(SellerPaymentReminder::class);
 
-                return $record->user && $reminder->isRateLimited($record->user)
-                    ? 'Sent today at '.$reminder->lastSentAt($record->user)?->timezone(config('app.display_timezone'))->format('g:i a')
-                    : null;
+                return match (true) {
+                    $record->user === null => null,
+                    $reminder->isMissingPhone($record->user) => 'No phone number on file',
+                    $reminder->isRateLimited($record->user) => 'Sent today at '.$reminder->lastSentAt($record->user)?->timezone(config('app.display_timezone'))->format('g:i a'),
+                    default => null,
+                };
             })
             ->modalHeading('Send a payment reminder')
             ->modalDescription('This text message goes to the seller now. You can change the words first.')

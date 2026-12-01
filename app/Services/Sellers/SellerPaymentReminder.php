@@ -53,6 +53,14 @@ class SellerPaymentReminder
             && $this->lastSentAt($seller)?->greaterThan(now()->subDay()) === true;
     }
 
+    /**
+     * True when the seller owes us but has no valid phone number, so no reminder can go out.
+     */
+    public function isMissingPhone(User $seller): bool
+    {
+        return $this->phoneFor($seller) === null && $this->hasAmountOwed($seller);
+    }
+
     public function preview(User $seller): string
     {
         $summary = $this->money->summary($seller->id);

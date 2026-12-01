@@ -222,6 +222,20 @@ class SellerPaymentReminderTest extends TestCase
         Livewire::test(SellerPaymentReminderHost::class, ['profile' => $this->profile])
             ->assertActionHidden('sendReminder');
     }
+
+    public function test_the_action_is_disabled_with_a_reason_when_the_seller_has_no_phone(): void
+    {
+        $this->createUnpaidBill();
+        $this->seller->forceFill(['phone' => null])->save();
+        $this->actingAs($this->admin);
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+
+        $host = Livewire::test(SellerPaymentReminderHost::class, ['profile' => $this->profile->fresh()])
+            ->assertActionVisible('sendReminder')
+            ->assertActionDisabled('sendReminder');
+
+        $this->assertSame('No phone number on file', $host->instance()->getAction('sendReminder')->getTooltip());
+    }
 }
 
 /**

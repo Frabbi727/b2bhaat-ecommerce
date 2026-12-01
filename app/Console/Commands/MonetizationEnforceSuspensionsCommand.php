@@ -44,7 +44,8 @@ class MonetizationEnforceSuspensionsCommand extends Command
                 ->where('status', SellerInvoice::STATUS_UNPAID)
                 ->exists();
 
-            if ($hasUnpaidInvoice) {
+            // A seller already suspended (by an admin or an earlier run) is not suspended again
+            if ($hasUnpaidInvoice && ! $suspensionService->isSuspended($seller)) {
                 $reason = "Subscription past grace period (expired on {$subscription->grace_period_ends_at?->format('d M Y')})";
 
                 $suspensionService->suspendSeller($seller, $reason, null);

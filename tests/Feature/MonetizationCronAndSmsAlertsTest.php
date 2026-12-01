@@ -177,4 +177,34 @@ class MonetizationCronAndSmsAlertsTest extends TestCase
         ]);
         Queue::assertPushed(SendSmsJob::class);
     }
+
+    public function test_enforce_suspensions_skips_a_seller_already_suspended(): void
+    {
+        $subscription = SellerSubscription::create([
+            'seller_id' => $this->seller->id,
+            'plan_id' => $this->plan->id,
+            'status' => 'grace_period',
+            'starts_at' => now()->subDays(35),
+            'ends_at' => now()->subDays(5),
+            'grace_period_ends_at' => now()->subHour(),
+        ]);
+        SellerInvoice::create([
+            'invoice_number' => 'SINV-SUSPEND-002',
+            'seller_id' => $this->seller->id,
+            'subscription_id' => $subscription->id,
+            'invoice_type' => 'subscription_fee',
+            'subtotal' => 499.00,
+            'total_amount' => 499.00,
+            'status' => 'unpaid',
+            'due_date' => now()->subDays(5)->toDateString(),
+        ]);
+        $this->profile->update(['monetization_status' => 'suspended']);
+
+        $this->artisan('monetization:enforce-suspensions')
+            ->expectsOutput('Suspended 0 delinquent sellers.')
+            ->assertSuccessful();
+
+        $this->assertDatabaseCount('seller_suspension_events', 0);
+        Queue::assertNotPushed(SendSmsJob::class);
+    }
 }

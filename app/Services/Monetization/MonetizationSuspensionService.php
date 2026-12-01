@@ -26,10 +26,17 @@ class MonetizationSuspensionService
 
     /**
      * Suspend a seller's selling privileges, snapshot active products, and hide them from the storefront.
+     *
+     * @throws DomainException when the seller is already suspended: a second suspension would snapshot no active
+     *                         products, and restoring from it would bring nothing back
      */
     public function suspendSeller(User $seller, string $reason, ?User $actor = null): SellerSuspensionEvent
     {
         return DB::transaction(function () use ($seller, $reason, $actor): SellerSuspensionEvent {
+            if ($this->isSuspended($seller)) {
+                throw new DomainException('This seller is already suspended.');
+            }
+
             $activeProductIds = Product::where('seller_id', $seller->id)
                 ->where('is_active', true)
                 ->pluck('id')
@@ -65,6 +72,15 @@ class MonetizationSuspensionService
 
             return $event;
         });
+    }
+
+    /**
+     * Whether the seller is suspended now. The store's status decides, not an open suspension event: suspending
+     * makes both, restoring clears both, and an old event left open must not stop a later suspension.
+     */
+    public function isSuspended(User $seller): bool
+    {
+        return $seller->sellerProfile()->value('monetization_status') === 'suspended';
     }
 
     /**
@@ -183,7 +199,8 @@ class MonetizationSuspensionService
     }
 
     /**
-     * Give a seller in a grace period more days before suspension, and note it in their history.
+     * Give a seller in a grace period more days before suspension, counted from the later of today and the current
+     * grace end, and note it in their history.
      *
      * @throws DomainException when the seller has no active subscription or the days are outside 1 to 30
      */
@@ -200,7 +217,9 @@ class MonetizationSuspensionService
                 throw new DomainException('This seller has no active subscription to extend.');
             }
 
-            $endsAt = ($subscription->grace_period_ends_at ?? now())->copy()->addDays($days);
+            // An expired grace extends from today, not from the day it ended
+            $graceEndsAt = $subscription->grace_period_ends_at;
+            $endsAt = ($graceEndsAt !== null && $graceEndsAt->isFuture() ? $graceEndsAt->copy() : now())->addDays($days);
 
             $subscription->update([
                 'grace_period_ends_at' => $endsAt,
