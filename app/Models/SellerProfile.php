@@ -142,6 +142,26 @@ class SellerProfile extends Model
         return $this->hasMany(SubOrder::class, 'seller_id', 'user_id');
     }
 
+    /**
+     * The seller's bills (plan fees, listing packs, COD commission, other fees); bills point at the seller's user.
+     *
+     * @return HasMany<SellerInvoice, $this>
+     */
+    public function invoices(): HasMany
+    {
+        return $this->hasMany(SellerInvoice::class, 'seller_id', 'user_id');
+    }
+
+    /**
+     * Every movement on the seller's wallet (payout requests included), through the wallet of the seller's user.
+     *
+     * @return HasManyThrough<WalletTransaction, SellerWallet, $this>
+     */
+    public function walletTransactions(): HasManyThrough
+    {
+        return $this->hasManyThrough(WalletTransaction::class, SellerWallet::class, 'seller_id', 'seller_wallet_id', 'user_id', 'id');
+    }
+
     public function products(): HasManyThrough
     {
         return $this->hasManyThrough(Product::class, User::class, 'id', 'seller_id', 'user_id', 'id');

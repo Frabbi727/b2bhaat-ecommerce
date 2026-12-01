@@ -7,8 +7,13 @@ namespace Tests\Feature\Sellers;
 use App\DTOs\Accounting\JournalEntryData;
 use App\DTOs\Accounting\JournalLineData;
 use App\Filament\Admin\Resources\SellerProfiles\Pages\ViewSellerProfile;
+use App\Filament\Admin\Resources\SellerProfiles\RelationManagers\BillsRelationManager;
 use App\Filament\Admin\Resources\SellerProfiles\RelationManagers\CommissionRelationManager;
+use App\Filament\Admin\Resources\SellerProfiles\RelationManagers\MoneyHistoryRelationManager;
+use App\Filament\Admin\Resources\SellerProfiles\RelationManagers\NotesRelationManager;
 use App\Filament\Admin\Resources\SellerProfiles\RelationManagers\OrdersRelationManager;
+use App\Filament\Admin\Resources\SellerProfiles\RelationManagers\OverviewRelationManager;
+use App\Filament\Admin\Resources\SellerProfiles\RelationManagers\PayoutsRelationManager;
 use App\Filament\Admin\Resources\SellerProfiles\SellerProfileResource;
 use App\Models\Accounting\AccountingJournalEntry;
 use App\Models\FulfillmentStatus;
@@ -20,14 +25,26 @@ use App\Models\PaymentStatus;
 use App\Models\ProductVariation;
 use App\Models\Role;
 use App\Models\SalesChannel;
+use App\Models\SellerAdminNote;
+use App\Models\SellerInvoice;
+use App\Models\SellerPayment;
+use App\Models\SellerPlan;
 use App\Models\SellerProfile;
+use App\Models\SellerSubscription;
+use App\Models\SellerSuspensionEvent;
+use App\Models\SellerWallet;
 use App\Models\SubOrder;
 use App\Models\User;
+use App\Models\WalletTransaction;
 use App\Services\Accounting\JournalPostingService;
 use App\Services\Accounting\SellerMoneyService;
+use App\Services\Escrow\EscrowLedgerService;
+use App\Services\Monetization\MonetizationSuspensionService;
+use App\Services\Sellers\SellerOverview;
 use Database\Seeders\AccountingChartOfAccountsSeeder;
 use Database\Seeders\DemoCatalogSeeder;
 use Database\Seeders\SystemLookupSeeder;
+use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -47,6 +64,8 @@ class SellerDetailsTabsTest extends TestCase
 
     private SellerProfile $profile;
 
+    private User $admin;
+
     private int $sequence = 0;
 
     protected function setUp(): void
@@ -58,13 +77,13 @@ class SellerDetailsTabsTest extends TestCase
 
         $this->travelTo(Carbon::parse('2026-12-15 12:00:00', 'Asia/Dhaka'));
 
-        $admin = User::factory()->create([
+        $this->admin = User::factory()->create([
             'role_id' => Role::firstOrCreate(['slug' => 'super_admin'], ['name' => 'Super Admin'])->id,
             'is_active' => true,
         ]);
         [$this->seller, $this->profile] = $this->makeSeller('Padma Textiles');
 
-        $this->actingAs($admin);
+        $this->actingAs($this->admin);
         Filament::setCurrentPanel(Filament::getPanel('admin'));
     }
 
@@ -165,30 +184,282 @@ class SellerDetailsTabsTest extends TestCase
 
     private function ordersTab(?SellerProfile $profile = null): Testable
     {
-        return Livewire::test(OrdersRelationManager::class, [
+        return $this->tab(OrdersRelationManager::class, $profile);
+    }
+
+    private function commissionTab(?SellerProfile $profile = null): Testable
+    {
+        return $this->tab(CommissionRelationManager::class, $profile);
+    }
+
+    /**
+     * @param  class-string  $relationManager
+     */
+    private function tab(string $relationManager, ?SellerProfile $profile = null): Testable
+    {
+        return Livewire::test($relationManager, [
             'ownerRecord' => $profile ?? $this->profile,
             'pageClass' => ViewSellerProfile::class,
         ]);
     }
 
-    private function commissionTab(?SellerProfile $profile = null): Testable
+    private function bill(string $number, string $type, float $amount, string $status = SellerInvoice::STATUS_UNPAID, ?int $subscriptionId = null): SellerInvoice
     {
-        return Livewire::test(CommissionRelationManager::class, [
-            'ownerRecord' => $profile ?? $this->profile,
-            'pageClass' => ViewSellerProfile::class,
+        return SellerInvoice::create([
+            'invoice_number' => $number,
+            'seller_id' => $this->seller->id,
+            'subscription_id' => $subscriptionId,
+            'invoice_type' => $type,
+            'subtotal' => $amount,
+            'total_amount' => $amount,
+            'status' => $status,
+            'due_date' => '2026-12-20',
+            'paid_at' => $status === SellerInvoice::STATUS_PAID ? now() : null,
         ]);
+    }
+
+    private function walletEntry(string $date, string $event, float $amount, string $from, string $to): AccountingJournalEntry
+    {
+        return app(JournalPostingService::class)->post(new JournalEntryData(
+            entryDate: $date,
+            financialEvent: $event,
+            idempotencyKey: 'tabs-'.(++$this->sequence),
+            description: 'Test wallet entry',
+            lines: [
+                new JournalLineData(accountSlug: $from, debit: $amount, sellerId: str_starts_with($from, 'seller_') ? $this->seller->id : null),
+                new JournalLineData(accountSlug: $to, credit: $amount, sellerId: $this->seller->id),
+            ],
+        ));
     }
 
     public function test_tabs_show_in_order_on_the_details_page(): void
     {
         $this->assertSame(
-            [OrdersRelationManager::class, CommissionRelationManager::class],
-            array_slice(SellerProfileResource::getRelations(), 0, 2),
+            [
+                OverviewRelationManager::class,
+                OrdersRelationManager::class,
+                CommissionRelationManager::class,
+                BillsRelationManager::class,
+                PayoutsRelationManager::class,
+                MoneyHistoryRelationManager::class,
+                NotesRelationManager::class,
+            ],
+            SellerProfileResource::getRelations(),
         );
 
         $this->get(SellerProfileResource::getUrl('view', ['record' => $this->profile]))
             ->assertOk()
-            ->assertSeeInOrder(['Orders', 'Commission']);
+            ->assertSeeInOrder(['Overview', 'Orders', 'Commission', 'Bills &amp; plan', 'Payouts', 'Money history', 'Notes'], escape: false)
+            ->assertSee('All notes');
+    }
+
+    public function test_every_new_tab_opens_for_a_plain_admin_and_renders(): void
+    {
+        $this->actingAs(User::factory()->create([
+            'role_id' => Role::firstOrCreate(['slug' => 'admin'], ['name' => 'Admin'])->id,
+            'is_active' => true,
+        ]));
+
+        foreach ([OverviewRelationManager::class, BillsRelationManager::class, PayoutsRelationManager::class, MoneyHistoryRelationManager::class, NotesRelationManager::class] as $relationManager) {
+            $this->assertTrue($relationManager::canViewForRecord($this->profile, ViewSellerProfile::class), $relationManager);
+            $this->tab($relationManager)->assertOk();
+        }
+    }
+
+    public function test_overview_shows_the_trend_and_top_products(): void
+    {
+        $first = $this->subOrder('SO-V1', '2026-12-02 10:00');
+        // 8 pm UTC on 1 Dec is 2 am on 2 Dec in Dhaka
+        $this->subOrder('SO-V2', '2026-12-02 10:00')->forceFill(['created_at' => Carbon::parse('2026-12-01 20:00:00', 'UTC')])->saveQuietly();
+        $this->subOrder('SO-V3', '2026-11-28 10:00');
+        $this->commissionEntry('2026-12-02', 80.00, $first);
+
+        $daily = app(SellerOverview::class)->trend($this->seller->id, '2026-12-01', '2026-12-15');
+        $this->assertSame('day', $daily['bucket']);
+        $this->assertCount(15, $daily['labels']);
+        $this->assertSame(2, $daily['orders'][1]);
+        $this->assertSame(80.0, $daily['commission'][1]);
+        $this->assertSame(0, $daily['orders'][0]);
+
+        $weekly = app(SellerOverview::class)->trend($this->seller->id, '2026-11-01', '2026-12-15');
+        $this->assertSame('week', $weekly['bucket']);
+        $this->assertCount(7, $weekly['labels']);
+        $this->assertSame(3, array_sum($weekly['orders']));
+        $this->assertSame(80.0, array_sum($weekly['commission']));
+
+        $top = app(SellerOverview::class)->topProducts($this->seller->id, '2026-12-01', '2026-12-15');
+        $this->assertCount(1, $top);
+        $this->assertSame(1000.0, $top[0]['value']);
+
+        $this->tab(OverviewRelationManager::class)
+            ->assertSee('Top products by value')
+            ->assertSee($top[0]['title']);
+    }
+
+    public function test_bills_tab_marks_a_bill_paid_from_the_row(): void
+    {
+        $plan = SellerPlan::create(['name' => 'Growth', 'slug' => 'growth', 'subscription_price' => 499.00, 'max_active_products' => 75, 'is_active' => true]);
+        $subscription = SellerSubscription::create([
+            'seller_id' => $this->seller->id,
+            'plan_id' => $plan->id,
+            'status' => 'active',
+            'starts_at' => now()->subDays(10),
+            'ends_at' => now()->addDays(20),
+        ]);
+        $planFee = $this->bill('SINV-T8-1', SellerInvoice::TYPE_SUBSCRIPTION_FEE, 499.00, subscriptionId: $subscription->id);
+        $listingPack = $this->bill('SINV-T8-2', SellerInvoice::TYPE_LISTING_PACK, 200.00);
+        SellerPayment::create([
+            'invoice_id' => $listingPack->id,
+            'seller_id' => $this->seller->id,
+            'amount' => 200.00,
+            'payment_method' => 'bkash',
+            'transaction_reference' => 'BK-PROOF-1',
+            'status' => SellerPayment::STATUS_PENDING_VERIFICATION,
+        ]);
+        $paid = $this->bill('SINV-T8-3', SellerInvoice::TYPE_MANUAL_FEE, 50.00, SellerInvoice::STATUS_PAID);
+
+        $tab = $this->tab(BillsRelationManager::class)
+            ->assertSee('Growth')
+            ->assertSee('Next payment')
+            ->assertCanSeeTableRecords([$planFee, $listingPack, $paid])
+            ->assertTableColumnStateSet('type', 'Plan fee', $planFee)
+            ->assertTableColumnStateSet('type', 'Other fee', $paid)
+            ->assertTableColumnStateSet('bill_status', 'Waiting for our check', $listingPack)
+            ->assertTableActionVisible('markBillPaid', $planFee)
+            ->assertTableActionHidden('markBillPaid', $paid)
+            ->assertTableActionHidden('checkSubmittedPayment', $planFee)
+            ->assertTableActionVisible('checkSubmittedPayment', $listingPack)
+            ->filterTable('bill_status', 'waiting_check')
+            ->assertCanSeeTableRecords([$listingPack])
+            ->assertCanNotSeeTableRecords([$planFee, $paid])
+            ->filterTable('bill_status', 'unpaid')
+            ->assertCanSeeTableRecords([$planFee])
+            ->assertCanNotSeeTableRecords([$listingPack, $paid])
+            ->resetTableFilters()
+            ->filterTable('invoice_type', 'other')
+            ->assertCanSeeTableRecords([$paid])
+            ->assertCanNotSeeTableRecords([$planFee, $listingPack])
+            ->resetTableFilters();
+
+        $tab->callTableAction('markBillPaid', $planFee, [
+            'payment_method' => 'bkash',
+            'amount' => 499.00,
+            'transaction_reference' => 'BK-T8-ROW',
+        ])->assertHasNoTableActionErrors();
+
+        $this->assertSame(SellerInvoice::STATUS_PAID, $planFee->fresh()->status);
+        $this->assertSame(SellerInvoice::STATUS_UNPAID, $listingPack->fresh()->status);
+        $this->assertSame(1, SellerAdminNote::where('seller_id', $this->seller->id)->where('kind', SellerAdminNote::KIND_BILL_PAID)->count());
+
+        $tab->assertTableActionHidden('markBillPaid', $planFee->fresh())
+            ->assertTableColumnStateSet('method', 'bKash', $planFee->fresh());
+
+        $tab->callTableAction('checkSubmittedPayment', $listingPack, ['decision' => 'approve'])
+            ->assertHasNoTableActionErrors();
+
+        $this->assertSame(SellerInvoice::STATUS_PAID, $listingPack->fresh()->status);
+    }
+
+    public function test_payouts_tab_pays_a_pending_request_once(): void
+    {
+        SellerWallet::firstOrCreate(['seller_id' => $this->seller->id], ['available_balance' => 5000, 'escrow_held_balance' => 0]);
+        $payout = app(EscrowLedgerService::class)->requestPayout($this->seller, 1000.00);
+        $rejected = app(EscrowLedgerService::class)->requestPayout($this->seller, 600.00);
+        app(EscrowLedgerService::class)->rejectPayout($rejected, 'Wrong account');
+
+        $tab = $this->tab(PayoutsRelationManager::class)
+            ->assertCanSeeTableRecords([$payout, $rejected])
+            ->assertTableActionVisible('disburse', $payout)
+            ->assertTableActionVisible('reject', $payout)
+            ->assertTableActionHidden('disburse', $rejected)
+            ->filterTable('status', WalletTransaction::STATUS_REJECTED)
+            ->assertCanSeeTableRecords([$rejected])
+            ->assertCanNotSeeTableRecords([$payout])
+            ->resetTableFilters();
+
+        $this->assertSame(2, $tab->instance()->getFilteredTableQuery()->count(), 'Only payout requests are listed');
+
+        $tab->callTableAction('disburse', $payout, ['channel' => 'bkash', 'transaction_id' => 'TRX-T8-1'])
+            ->assertHasNoTableActionErrors()
+            ->assertTableActionHidden('disburse', $payout->fresh())
+            ->assertTableColumnStateSet('channel', 'bKash', $payout->fresh())
+            ->assertTableColumnStateSet('trx_id', 'TRX-T8-1', $payout->fresh());
+
+        $this->assertSame(WalletTransaction::STATUS_DISBURSED, $payout->fresh()->status);
+        $this->assertSame(1, WalletTransaction::where('status', WalletTransaction::STATUS_DISBURSED)->count());
+        $this->assertSame(1, SellerAdminNote::where('seller_id', $this->seller->id)->where('kind', SellerAdminNote::KIND_PAYOUT_PAID)->count());
+    }
+
+    public function test_money_history_filters_by_event(): void
+    {
+        $delivered = $this->walletEntry('2026-12-03', 'cod_delivered', 300.00, 'courier_cod_receivable', 'seller_escrow_payable');
+        $released = $this->walletEntry('2026-12-06', 'escrow_released', 300.00, 'seller_escrow_payable', 'seller_wallet_payable');
+        $november = $this->walletEntry('2026-11-10', 'cod_delivered', 120.00, 'courier_cod_receivable', 'seller_escrow_payable');
+
+        $this->tab(MoneyHistoryRelationManager::class)
+            ->assertSee($delivered->journal_number)
+            ->assertSee($released->journal_number)
+            ->assertDontSee($november->journal_number)
+            ->set('event', 'escrow_released')
+            ->assertSee($released->journal_number)
+            ->assertDontSee($delivered->journal_number)
+            ->set('event', 'not-an-event')
+            ->assertSee($released->journal_number)
+            ->assertSee($delivered->journal_number)
+            ->set('event', '')
+            ->set('preset', 'last_month')
+            ->assertSee($november->journal_number)
+            ->assertDontSee($delivered->journal_number)
+            ->set('preset', 'custom')
+            ->set('from', '2026-12-05')
+            ->set('to', "2026-12-06' OR 1=1")
+            ->assertSee($delivered->journal_number, 'Invalid custom dates fall back to this month');
+    }
+
+    public function test_notes_tab_shows_past_suspensions_and_has_no_delete(): void
+    {
+        SellerSuspensionEvent::create([
+            'seller_id' => $this->seller->id,
+            'trigger_type' => SellerSuspensionEvent::TRIGGER_ADMIN_MANUAL,
+            'snapshot_active_product_ids' => [],
+            'suspended_at' => Carbon::parse('2026-10-01 10:00'),
+            'restored_at' => Carbon::parse('2026-10-05 10:00'),
+            'reason' => 'Fake trade licence sent',
+            'action_by_user_id' => $this->admin->id,
+        ]);
+        $note = SellerAdminNote::create([
+            'seller_id' => $this->seller->id,
+            'author_id' => $this->admin->id,
+            'kind' => SellerAdminNote::KIND_NOTE,
+            'body' => 'Owner promised to pay on Friday',
+        ]);
+        [$other] = $this->makeSeller('Meghna Traders');
+        SellerAdminNote::create(['seller_id' => $other->id, 'kind' => SellerAdminNote::KIND_NOTE, 'body' => 'Someone else entirely']);
+
+        // A suspension made now writes its own note; the suspension log row for it must not show twice
+        app(MonetizationSuspensionService::class)->suspendSeller($this->seller, 'Unpaid plan fee', $this->admin);
+
+        $tab = $this->tab(NotesRelationManager::class)
+            ->assertSee('Owner promised to pay on Friday')
+            ->assertSee('Fake trade licence sent')
+            ->assertSee('Suspended: Unpaid plan fee')
+            ->assertDontSee('Someone else entirely')
+            ->assertTableActionDoesNotExist('delete')
+            ->assertTableActionDoesNotExist('edit')
+            ->assertActionExists(TestAction::make('addNote')->table());
+
+        $kinds = $tab->instance()->getTableRecords()->pluck('kind')->all();
+        $this->assertSame(['suspended', 'note', 'restored', 'suspended'], $kinds, 'Newest first, past suspension and restore from the log, no duplicates');
+
+        $tab->filterTable('kind', 'suspended');
+        $this->assertSame(['suspended', 'suspended'], $tab->instance()->getFilteredTableQuery()->get()->pluck('kind')->all());
+
+        $tab->resetTableFilters()
+            ->callAction(TestAction::make('addNote')->table(), ['body' => 'Visited the factory'])
+            ->assertHasNoActionErrors();
+
+        $this->assertSame(1, SellerAdminNote::where('seller_id', $this->seller->id)->where('body', 'Visited the factory')->where('author_id', $this->admin->id)->count());
+        $this->assertTrue($note->exists);
     }
 
     public function test_a_plain_admin_sees_both_tabs(): void

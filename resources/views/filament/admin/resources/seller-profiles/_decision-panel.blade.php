@@ -4,17 +4,8 @@
     $overdueBills = collect($summary['bills'])->where('is_overdue', true)->count();
     $graceEnds = $this->graceEndsOn();
     $notes = $this->getLatestNotes();
-    $kindLabels = [
-        \App\Models\SellerAdminNote::KIND_NOTE => 'Note',
-        \App\Models\SellerAdminNote::KIND_SMS_REMINDER => 'Reminder SMS',
-        \App\Models\SellerAdminNote::KIND_SUSPENDED => 'Suspended',
-        \App\Models\SellerAdminNote::KIND_RESTORED => 'Restored',
-        \App\Models\SellerAdminNote::KIND_BILL_PAID => 'Bill paid',
-        \App\Models\SellerAdminNote::KIND_PAYMENT_REJECTED => 'Payment rejected',
-        \App\Models\SellerAdminNote::KIND_PAYOUT_PAID => 'Payout paid',
-        \App\Models\SellerAdminNote::KIND_PAYOUT_REJECTED => 'Payout rejected',
-        \App\Models\SellerAdminNote::KIND_GRACE_EXTENDED => 'Grace extended',
-    ];
+    $kindLabels = \App\Filament\Admin\Resources\SellerProfiles\RelationManagers\NotesRelationManager::KIND_LABELS;
+    $notesTabKey = $this->notesTabKey();
 @endphp
 
 <div class="rounded-xl border border-gray-200 bg-white p-4 dark:border-white/10 dark:bg-gray-900">
@@ -77,7 +68,12 @@
 
     {{-- Notes --}}
     <section class="mt-4 border-t border-gray-100 pt-4 dark:border-white/5" aria-label="Notes">
-        <h3 class="text-sm font-semibold text-gray-950 dark:text-white">Notes</h3>
+        <div class="flex items-baseline justify-between gap-3">
+            <h3 class="text-sm font-semibold text-gray-950 dark:text-white">Notes</h3>
+            @if ($notesTabKey !== null)
+                <button type="button" wire:click="$set('activeRelationManager', '{{ $notesTabKey }}')" class="text-sm font-medium text-primary-600 hover:underline dark:text-primary-400">All notes</button>
+            @endif
+        </div>
         <ul class="mt-2 space-y-2">
             @forelse ($notes as $note)
                 <li class="border-l-2 border-primary-200 bg-gray-50 px-2.5 py-1.5 text-sm dark:border-primary-500/40 dark:bg-white/5">

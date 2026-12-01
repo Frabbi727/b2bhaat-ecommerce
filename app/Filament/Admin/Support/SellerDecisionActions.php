@@ -8,6 +8,7 @@ use App\Models\SellerAdminNote;
 use App\Models\SellerInvoice;
 use App\Models\SellerPayment;
 use App\Models\SellerProfile;
+use App\Models\User;
 use App\Models\WalletTransaction;
 use App\Services\Escrow\EscrowLedgerService;
 use App\Services\Formatting\Money;
@@ -15,6 +16,7 @@ use App\Services\Monetization\MonetizationSuspensionService;
 use App\Services\Monetization\SellerInvoiceSettlementService;
 use App\Services\Sellers\SellerNoteRecorder;
 use App\Services\Sellers\SellerPaymentReminder;
+use Closure;
 use DomainException;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Hidden;
@@ -23,6 +25,7 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Database\Eloquent\Collection;
@@ -33,6 +36,8 @@ use Illuminate\Database\Eloquent\Collection;
  */
 class SellerDecisionActions
 {
+    private const PAYMENT_PROOF_DESCRIPTION = 'Find the TrxID or deposit in the bKash, Nagad or bank statement before approving. Approving marks the bill paid.';
+
     public static function checkSubmittedPayment(): Action
     {
         return Action::make('checkSubmittedPayment')
@@ -41,57 +46,28 @@ class SellerDecisionActions
             ->color('warning')
             ->visible(fn (SellerProfile $record): bool => self::submittedPayments($record)->isNotEmpty())
             ->modalHeading('Check a payment the seller sent')
-            ->modalDescription('Find the TrxID or deposit in the bKash, Nagad or bank statement before approving. Approving marks the bill paid.')
-            ->schema([
-                Select::make('payment_id')
-                    ->label('Payment')
-                    ->options(fn (SellerProfile $record): array => self::submittedPayments($record)
-                        ->mapWithKeys(fn (SellerPayment $payment): array => [$payment->id => sprintf(
-                            '%s %s · %s · bill #%s',
-                            SellerInvoiceSettlementService::SUBMITTABLE_METHODS[$payment->payment_method] ?? $payment->payment_method,
-                            $payment->transaction_reference,
-                            Money::taka($payment->amount),
-                            $payment->invoice?->invoice_number ?? $payment->invoice_id,
-                        )])
-                        ->all())
-                    ->default(fn (SellerProfile $record): ?int => self::submittedPayments($record)->first()?->id)
-                    ->required(),
-                Radio::make('decision')
-                    ->label('Result')
-                    ->options([
-                        'approve' => 'Found it: mark the bill paid',
-                        'reject' => 'Not found: reject it',
-                    ])
-                    ->live()
-                    ->required(),
-                Textarea::make('reason')
-                    ->label('Why it was rejected (the seller sees this)')
-                    ->maxLength(500)
-                    ->visible(fn (Get $get): bool => $get('decision') === 'reject')
-                    ->required(fn (Get $get): bool => $get('decision') === 'reject'),
-            ])
+            ->modalDescription(self::PAYMENT_PROOF_DESCRIPTION)
+            ->schema(self::paymentProofFields(fn (SellerProfile $record): Collection => self::submittedPayments($record)))
             ->action(function (SellerProfile $record, array $data): void {
-                $payment = self::submittedPayments($record)->firstWhere('id', (int) ($data['payment_id'] ?? 0));
+                self::decideSubmittedPayment(self::submittedPayments($record)->firstWhere('id', (int) ($data['payment_id'] ?? 0)), $data);
+            });
+    }
 
-                if (! $payment) {
-                    Notification::make()->title('Payment not found')->body('It may have been checked already. Nothing was changed.')->warning()->send();
-
-                    return;
-                }
-
-                $settlement = app(SellerInvoiceSettlementService::class);
-
-                try {
-                    if ($data['decision'] === 'approve') {
-                        $settlement->approveSubmittedPayment($payment, auth()->user());
-                        Notification::make()->title('Payment approved and bill marked paid')->success()->send();
-                    } else {
-                        $settlement->rejectSubmittedPayment($payment, auth()->user(), (string) $data['reason']);
-                        Notification::make()->title('Payment rejected')->body('The bill stays unpaid and the seller can send another reference.')->warning()->send();
-                    }
-                } catch (DomainException $exception) {
-                    Notification::make()->title('Payment not checked')->body($exception->getMessage())->danger()->send();
-                }
+    /**
+     * Check payment proof for one bill, from a row of the bills table.
+     */
+    public static function checkSubmittedPaymentForInvoice(): Action
+    {
+        return Action::make('checkSubmittedPayment')
+            ->label('Check payment proof')
+            ->icon(Heroicon::OutlinedShieldCheck)
+            ->color('warning')
+            ->visible(fn (SellerInvoice $record): bool => $record->status === SellerInvoice::STATUS_UNPAID && self::submittedPaymentsForInvoice($record)->isNotEmpty())
+            ->modalHeading(fn (SellerInvoice $record): string => 'Check the payment sent for bill #'.$record->invoice_number)
+            ->modalDescription(self::PAYMENT_PROOF_DESCRIPTION)
+            ->schema(self::paymentProofFields(fn (SellerInvoice $record): Collection => self::submittedPaymentsForInvoice($record)))
+            ->action(function (SellerInvoice $record, array $data): void {
+                self::decideSubmittedPayment(self::submittedPaymentsForInvoice($record)->firstWhere('id', (int) ($data['payment_id'] ?? 0)), $data);
             });
     }
 
@@ -108,35 +84,7 @@ class SellerDecisionActions
                     ->default(fn (SellerProfile $record): ?int => array_key_first(self::unpaidBillOptions($record)))
                     ->helperText('The payment must be for the full bill amount.')
                     ->required(),
-
-                Select::make('payment_method')
-                    ->label('Payment Channel')
-                    ->options([
-                        'bkash' => 'bKash MFS',
-                        'nagad' => 'Nagad MFS',
-                        'bank_wire' => 'Bank Wire / Deposit',
-                        'admin_waiver' => 'Admin Fee Waiver',
-                    ])
-                    ->live()
-                    ->required(),
-
-                TextInput::make('amount')
-                    ->label('Amount Received (৳)')
-                    ->numeric()
-                    ->prefix('৳')
-                    ->hidden(fn (Get $get): bool => $get('payment_method') === 'admin_waiver')
-                    ->required(fn (Get $get): bool => $get('payment_method') !== 'admin_waiver'),
-
-                TextInput::make('transaction_reference')
-                    ->label('TrxID / Deposit Slip #')
-                    ->helperText('Each reference can be recorded only once.')
-                    ->maxLength(100)
-                    ->hidden(fn (Get $get): bool => $get('payment_method') === 'admin_waiver')
-                    ->required(fn (Get $get): bool => $get('payment_method') !== 'admin_waiver'),
-
-                Textarea::make('notes')
-                    ->label('Admin Verification Notes')
-                    ->maxLength(500),
+                ...self::offlinePaymentFields(),
             ])
             ->action(function (SellerProfile $record, array $data): void {
                 $seller = $record->user;
@@ -148,25 +96,34 @@ class SellerDecisionActions
                     ->where('status', SellerInvoice::STATUS_UNPAID)
                     ->find($data['invoice_id'] ?? null);
 
-                if (! $invoice) {
-                    Notification::make()
-                        ->title('No unpaid bill')
-                        ->body('This seller has no unpaid bill, so nothing was recorded.')
-                        ->warning()
-                        ->send();
+                self::recordOfflinePayment($seller, $invoice, $data);
+            });
+    }
 
+    /**
+     * Mark one bill paid, from a row of the bills table.
+     */
+    public static function markBillPaidForInvoice(): Action
+    {
+        return Action::make('markBillPaid')
+            ->label('Mark bill paid')
+            ->icon(Heroicon::OutlinedCurrencyBangladeshi)
+            ->color('primary')
+            ->visible(fn (SellerInvoice $record): bool => $record->status === SellerInvoice::STATUS_UNPAID)
+            ->modalHeading(fn (SellerInvoice $record): string => 'Mark bill #'.$record->invoice_number.' paid ('.Money::taka($record->total_amount).')')
+            ->modalDescription('The payment must be for the full bill amount.')
+            ->schema(self::offlinePaymentFields())
+            ->action(function (SellerInvoice $record, array $data): void {
+                $seller = $record->seller;
+                if (! $seller) {
                     return;
                 }
 
-                try {
-                    app(SellerInvoiceSettlementService::class)->recordOfflinePayment($seller, $invoice->id, $data, auth()->user());
-                } catch (DomainException $exception) {
-                    Notification::make()->title('Payment not recorded')->body($exception->getMessage())->danger()->send();
+                $invoice = SellerInvoice::where('seller_id', $seller->id)
+                    ->where('status', SellerInvoice::STATUS_UNPAID)
+                    ->find($record->getKey());
 
-                    return;
-                }
-
-                Notification::make()->title('Offline payment recorded and seller account updated')->success()->send();
+                self::recordOfflinePayment($seller, $invoice, $data);
             });
     }
 
@@ -384,6 +341,146 @@ class SellerDecisionActions
                 ),
             ])
             ->all();
+    }
+
+    /**
+     * Payments the seller sent for checking on one bill, oldest first.
+     *
+     * @return Collection<int, SellerPayment>
+     */
+    public static function submittedPaymentsForInvoice(SellerInvoice $invoice): Collection
+    {
+        return SellerPayment::with('invoice:id,invoice_number')
+            ->where('seller_id', $invoice->seller_id)
+            ->where('invoice_id', $invoice->getKey())
+            ->where('status', SellerPayment::STATUS_PENDING_VERIFICATION)
+            ->oldest('id')
+            ->get();
+    }
+
+    /**
+     * @param  Closure(mixed): Collection<int, SellerPayment>  $payments
+     * @return list<Component>
+     */
+    private static function paymentProofFields(Closure $payments): array
+    {
+        return [
+            Select::make('payment_id')
+                ->label('Payment')
+                ->options(fn (SellerProfile|SellerInvoice $record): array => $payments($record)
+                    ->mapWithKeys(fn (SellerPayment $payment): array => [$payment->id => sprintf(
+                        '%s %s · %s · bill #%s',
+                        SellerInvoiceSettlementService::SUBMITTABLE_METHODS[$payment->payment_method] ?? $payment->payment_method,
+                        $payment->transaction_reference,
+                        Money::taka($payment->amount),
+                        $payment->invoice?->invoice_number ?? $payment->invoice_id,
+                    )])
+                    ->all())
+                ->default(fn (SellerProfile|SellerInvoice $record): ?int => $payments($record)->first()?->id)
+                ->required(),
+            Radio::make('decision')
+                ->label('Result')
+                ->options([
+                    'approve' => 'Found it: mark the bill paid',
+                    'reject' => 'Not found: reject it',
+                ])
+                ->live()
+                ->required(),
+            Textarea::make('reason')
+                ->label('Why it was rejected (the seller sees this)')
+                ->maxLength(500)
+                ->visible(fn (Get $get): bool => $get('decision') === 'reject')
+                ->required(fn (Get $get): bool => $get('decision') === 'reject'),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private static function decideSubmittedPayment(?SellerPayment $payment, array $data): void
+    {
+        if (! $payment) {
+            Notification::make()->title('Payment not found')->body('It may have been checked already. Nothing was changed.')->warning()->send();
+
+            return;
+        }
+
+        $settlement = app(SellerInvoiceSettlementService::class);
+
+        try {
+            if ($data['decision'] === 'approve') {
+                $settlement->approveSubmittedPayment($payment, auth()->user());
+                Notification::make()->title('Payment approved and bill marked paid')->success()->send();
+            } else {
+                $settlement->rejectSubmittedPayment($payment, auth()->user(), (string) $data['reason']);
+                Notification::make()->title('Payment rejected')->body('The bill stays unpaid and the seller can send another reference.')->warning()->send();
+            }
+        } catch (DomainException $exception) {
+            Notification::make()->title('Payment not checked')->body($exception->getMessage())->danger()->send();
+        }
+    }
+
+    /**
+     * @return list<Component>
+     */
+    private static function offlinePaymentFields(): array
+    {
+        return [
+            Select::make('payment_method')
+                ->label('Payment Channel')
+                ->options([
+                    'bkash' => 'bKash MFS',
+                    'nagad' => 'Nagad MFS',
+                    'bank_wire' => 'Bank Wire / Deposit',
+                    'admin_waiver' => 'Admin Fee Waiver',
+                ])
+                ->live()
+                ->required(),
+
+            TextInput::make('amount')
+                ->label('Amount Received (৳)')
+                ->numeric()
+                ->prefix('৳')
+                ->hidden(fn (Get $get): bool => $get('payment_method') === 'admin_waiver')
+                ->required(fn (Get $get): bool => $get('payment_method') !== 'admin_waiver'),
+
+            TextInput::make('transaction_reference')
+                ->label('TrxID / Deposit Slip #')
+                ->helperText('Each reference can be recorded only once.')
+                ->maxLength(100)
+                ->hidden(fn (Get $get): bool => $get('payment_method') === 'admin_waiver')
+                ->required(fn (Get $get): bool => $get('payment_method') !== 'admin_waiver'),
+
+            Textarea::make('notes')
+                ->label('Admin Verification Notes')
+                ->maxLength(500),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private static function recordOfflinePayment(User $seller, ?SellerInvoice $invoice, array $data): void
+    {
+        if (! $invoice) {
+            Notification::make()
+                ->title('No unpaid bill')
+                ->body('This seller has no unpaid bill, so nothing was recorded.')
+                ->warning()
+                ->send();
+
+            return;
+        }
+
+        try {
+            app(SellerInvoiceSettlementService::class)->recordOfflinePayment($seller, $invoice->id, $data, auth()->user());
+        } catch (DomainException $exception) {
+            Notification::make()->title('Payment not recorded')->body($exception->getMessage())->danger()->send();
+
+            return;
+        }
+
+        Notification::make()->title('Offline payment recorded and seller account updated')->success()->send();
     }
 
     /**

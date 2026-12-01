@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Admin\Resources\SellerProfiles\Pages;
 
+use App\Filament\Admin\Resources\SellerProfiles\RelationManagers\NotesRelationManager;
 use App\Filament\Admin\Resources\SellerProfiles\SellerProfileResource;
 use App\Filament\Admin\Support\SellerDecisionActions;
 use App\Models\SellerAdminNote;
@@ -255,6 +256,16 @@ class ViewSellerProfile extends ViewRecord
     public function getLatestNotes(): Collection
     {
         return $this->getRecord()->adminNotes()->with('author:id,name')->limit(3)->get();
+    }
+
+    /**
+     * The tab key of the Notes tab, for the decision panel's "All notes" link.
+     */
+    public function notesTabKey(): ?string
+    {
+        $key = array_search(NotesRelationManager::class, $this->getRelationManagers(), true);
+
+        return $key === false ? null : (string) $key;
     }
 
     public function graceEndsOn(): ?string
