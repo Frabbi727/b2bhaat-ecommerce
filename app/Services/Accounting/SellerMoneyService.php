@@ -196,13 +196,11 @@ class SellerMoneyService
 
         $commissionNet = $this->periodNetPoisha($sellerId, $from, $to, 'commission_revenue', credit: true);
 
-        $selfDelivered = $this->periodNetPoisha(
-            $sellerId, $from, $to, 'commission_revenue', credit: true, event: AccountingEvent::COD_SELF_DELIVERED->value,
-        );
+        $selfDelivered = $this->periodNetPoisha($sellerId, $from, $to, 'commission_revenue', credit: true, selfDeliveredOnly: true);
 
         $ledger = $this->statement->summary($sellerId);
         $netNow = (int) round(($ledger['escrow_held'] + $ledger['available_balance'] + $ledger['pending_payouts']) * 100);
-        $owed = max(min($selfDelivered, max(-$netNow, 0)), 0);
+        $owed = max(min($selfDelivered, max(-$netNow, 0), max($commissionNet, 0)), 0);
 
         $paid = $this->periodNetPoisha(
             $sellerId, $from, $to, 'reserved_payout_payable', credit: false, event: AccountingEvent::PAYOUT_DISBURSED->value,
@@ -239,9 +237,10 @@ class SellerMoneyService
 
     /**
      * Credit less debit (or debit less credit) in poisha on one account for the seller, entries posted or reversed
-     * and dated in range. With `$event`, a reversal counts under the event of the entry it undoes.
+     * and dated in range. With `$event`, a reversal counts under the event of the entry it undoes. With
+     * `$selfDeliveredOnly`, only lines on self-delivered sub-orders count, whatever the event (so a return nets off).
      */
-    private function periodNetPoisha(int $sellerId, string $from, string $to, string $slug, bool $credit, ?string $event = null): int
+    private function periodNetPoisha(int $sellerId, string $from, string $to, string $slug, bool $credit, ?string $event = null, bool $selfDeliveredOnly = false): int
     {
         $row = DB::table('accounting_journal_lines as lines')
             ->join('accounting_journal_entries as entries', 'entries.id', '=', 'lines.journal_entry_id')
@@ -256,6 +255,9 @@ class SellerMoneyService
             ->where('accounts.system_slug', $slug)
             ->where('entries.entry_date', '>=', $from)
             ->where('entries.entry_date', '<=', $to)
+            ->when($selfDeliveredOnly, fn (Builder $query) => $query
+                ->join('sub_orders', 'sub_orders.id', '=', 'lines.sub_order_id')
+                ->where('sub_orders.is_self_delivered', true))
             ->when($event !== null, fn (Builder $query) => $query->whereRaw('COALESCE(originals.financial_event, entries.financial_event) = ?', [$event]))
             ->selectRaw('COALESCE(SUM(lines.debit), 0) as total_debit, COALESCE(SUM(lines.credit), 0) as total_credit')
             ->first();

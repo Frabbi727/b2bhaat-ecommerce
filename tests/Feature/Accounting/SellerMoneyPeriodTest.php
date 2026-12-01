@@ -68,11 +68,48 @@ class SellerMoneyPeriodTest extends TestCase
         ]);
     }
 
-    private function selfDelivered(string $date, float $amount): void
+    private function selfDelivered(string $date, float $amount, ?int $subOrderId = null): void
     {
+        $subOrderId ??= $this->subOrder(true);
         $this->postEntry($date, 'cod_self_delivered', [
-            new JournalLineData(accountSlug: 'seller_wallet_payable', debit: $amount, sellerId: $this->seller->id),
-            new JournalLineData(accountSlug: 'commission_revenue', credit: $amount, sellerId: $this->seller->id),
+            new JournalLineData(accountSlug: 'seller_wallet_payable', debit: $amount, sellerId: $this->seller->id, subOrderId: $subOrderId),
+            new JournalLineData(accountSlug: 'commission_revenue', credit: $amount, sellerId: $this->seller->id, subOrderId: $subOrderId),
+        ]);
+    }
+
+    private function subOrder(bool $selfDelivered): int
+    {
+        static $n = 0;
+        $n++;
+        $order = Order::create([
+            'order_number' => 'ORD-P'.$n,
+            'customer_id' => User::factory()->create()->id,
+            'order_status_id' => OrderStatus::firstOrCreate(['slug' => 'pending'], ['name' => 'Pending'])->id,
+            'payment_status_id' => PaymentStatus::firstOrCreate(['slug' => 'unpaid'], ['name' => 'Unpaid'])->id,
+            'payment_method_id' => PaymentMethod::firstOrCreate(['slug' => 'cod'], ['name' => 'Cash On Delivery'])->id,
+            'shipping_address' => ['address' => 'Dhaka'],
+            'total_amount' => 100,
+            'shipping_amount' => 0,
+            'discount_amount' => 0,
+        ]);
+
+        return SubOrder::create([
+            'parent_order_id' => $order->id,
+            'seller_id' => $this->seller->id,
+            'sub_order_number' => 'ORD-P'.$n.'-A',
+            'fulfillment_status_id' => FulfillmentStatus::firstOrCreate(['slug' => 'pending'], ['name' => 'Pending'])->id,
+            'subtotal' => 100,
+            'commission_amount' => 0,
+            'shipping_amount' => 0,
+            'is_self_delivered' => $selfDelivered,
+        ])->id;
+    }
+
+    private function refundCommission(string $date, float $amount, int $subOrderId): void
+    {
+        $this->postEntry($date, 'refund_processed', [
+            new JournalLineData(accountSlug: 'commission_revenue', debit: $amount, sellerId: $this->seller->id, subOrderId: $subOrderId),
+            new JournalLineData(accountSlug: 'courier_cod_receivable', credit: $amount),
         ]);
     }
 
@@ -242,5 +279,46 @@ class SellerMoneyPeriodTest extends TestCase
         $this->assertSame(-100.0, $byEvent[0]['change']);
         // Filtering does not change the true balance after the entry
         $this->assertSame(-100.0, $byEvent[0]['balance_after']);
+    }
+
+    public function test_a_return_of_a_self_delivered_order_nets_off_what_is_owed(): void
+    {
+        $this->selfDelivered('2026-11-10', 100.00, $this->subOrder(true));
+        $b = $this->subOrder(true);
+        $this->selfDelivered('2026-12-05', 50.00, $b);
+        $this->refundCommission('2026-12-10', 50.00, $b);
+
+        $december = $this->service->periodFigures($this->seller->id, '2026-12-01', '2026-12-31');
+
+        $this->assertSame(0.0, $december['commission_net']);
+        $this->assertSame(0.0, $december['commission_owed']);
+        $this->assertSame(0.0, $december['commission_received']);
+    }
+
+    public function test_owed_is_capped_at_net_commission_so_received_is_not_negative(): void
+    {
+        $this->selfDelivered('2026-10-10', 100.00, $this->subOrder(true));
+        $old = $this->subOrder(false);
+        $this->commission('2026-10-11', 80.00);
+        $this->selfDelivered('2026-11-10', 100.00, $this->subOrder(true));
+        $this->refundCommission('2026-11-12', 80.00, $old);
+
+        $figures = $this->service->periodFigures($this->seller->id, '2026-11-01', '2026-11-30');
+
+        $this->assertSame(20.0, $figures['commission_net']);
+        $this->assertSame(20.0, $figures['commission_owed']);
+        $this->assertSame(0.0, $figures['commission_received']);
+    }
+
+    public function test_a_reversed_payout_reduces_paid_to_them(): void
+    {
+        $this->postEntry('2026-11-10', 'payout_disbursed', [
+            new JournalLineData(accountSlug: 'reserved_payout_payable', debit: 200.00, sellerId: $this->seller->id),
+            new JournalLineData(accountSlug: 'bank_operating', credit: 200.00),
+        ]);
+        $entry = AccountingJournalEntry::query()->where('financial_event', 'payout_disbursed')->firstOrFail();
+        app(JournalPostingService::class)->reverse($entry, 'test');
+
+        $this->assertSame(0.0, $this->service->periodFigures($this->seller->id, '2026-11-01', '2026-11-30')['paid_to_them']);
     }
 }
