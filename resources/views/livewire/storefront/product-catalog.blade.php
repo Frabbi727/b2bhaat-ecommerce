@@ -15,27 +15,41 @@
             <div class="guilloche absolute -right-[14rem] -top-[10rem] w-[44rem] h-[44rem] sm:w-[56rem] sm:h-[56rem] text-brand-600 animate-draw pointer-events-none" aria-hidden="true"></div>
             <div class="guilloche absolute -left-[18rem] bottom-[-22rem] w-[36rem] h-[36rem] text-brand-700/60 pointer-events-none hidden lg:block" aria-hidden="true"></div>
 
-            <div class="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 pb-10 sm:pt-12 sm:pb-14 grid gap-8 lg:gap-12 {{ $heroBanners->isNotEmpty() ? 'lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]' : '' }} items-center">
-                <div class="min-w-0">
-                    <h1 id="home-hero-heading" class="display text-[clamp(2.125rem,1.4rem+3.2vw,3.75rem)] text-white max-w-[14ch]">
-                        Buy straight from the factory.
-                    </h1>
-                    <p class="mt-4 max-w-md text-[1.0625rem] leading-relaxed text-brand-100">
-                        One piece at the shop price, or in bulk at wholesale prices. Your payment is held until the parcel reaches you.
-                    </p>
+            @php
+                // With campaigns running, the banner is the display window; the pitch below it shrinks to a slim, quiet strip.
+                $hasHeroBanners = $heroBanners->isNotEmpty();
+                $panelTitleClass = $hasHeroBanners
+                    ? 'relative block denomination text-lg leading-none text-white'
+                    : 'relative block denomination text-[clamp(1.625rem,1.3rem+1.2vw,2.25rem)] leading-none text-white';
+                $panelBlurbClass = $hasHeroBanners ? 'sr-only' : 'relative mt-2 block text-[0.8125rem] text-brand-200';
+                $panelSerialClass = $hasHeroBanners
+                    ? 'relative mt-1.5 block serial text-xs font-semibold'
+                    : 'relative mt-3 block pt-2 border-t border-brand-700 serial text-xs font-semibold';
+                $panelCtaClass = 'relative inline-flex items-center gap-1.5 text-sm font-bold text-white '.($hasHeroBanners ? 'mt-2' : 'mt-3');
+            @endphp
+            <div class="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 {{ $hasHeroBanners ? 'pt-6 pb-8 sm:pt-8 sm:pb-10 gap-6' : 'pt-8 pb-10 sm:pt-10 sm:pb-12 gap-8 lg:gap-12' }} grid items-center">
+                <div class="min-w-0 {{ $hasHeroBanners ? 'lg:grid lg:grid-cols-[minmax(0,1fr)_auto] lg:gap-10 lg:items-center' : '' }}">
+                    <div>
+                        <h1 id="home-hero-heading" class="display {{ $hasHeroBanners ? 'text-[clamp(1.375rem,1.1rem+0.9vw,1.75rem)]' : 'text-[clamp(2.125rem,1.4rem+3.2vw,3.75rem)] max-w-[14ch]' }} text-white">
+                            Buy straight from the factory.
+                        </h1>
+                        <p class="{{ $hasHeroBanners ? 'mt-1.5 max-w-xl text-sm' : 'mt-4 max-w-md text-[1.0625rem]' }} leading-relaxed text-brand-100">
+                            One piece at the shop price, or in bulk at wholesale prices. Your payment is held until the parcel reaches you.
+                        </p>
+                    </div>
 
                     <!-- The two ways to buy, set as two denomination panels -->
                     @php
-                        $panelClass = 'group relative overflow-hidden block bg-brand-900 p-4 sm:p-5';
+                        $panelClass = 'group relative overflow-hidden block bg-brand-900 '.($hasHeroBanners ? 'px-4 py-3 lg:w-64' : 'p-4 sm:p-5');
                         $panelCorner = '<span class="guilloche absolute -right-16 -bottom-16 w-40 h-40 text-brand-700 pointer-events-none" aria-hidden="true"></span>';
                     @endphp
-                    <div class="mt-7 grid grid-cols-1 sm:grid-cols-2 gap-px bg-brand-600 ring-1 ring-brand-600 rounded-lg overflow-hidden max-w-xl">
+                    <div class="{{ $hasHeroBanners ? 'mt-5 lg:mt-0' : 'mt-7 max-w-xl' }} grid grid-cols-1 sm:grid-cols-2 gap-px bg-brand-600 ring-1 ring-brand-600 rounded-lg overflow-hidden">
                         <a href="#all-products" class="{{ $panelClass }} hover:bg-brand-950 transition-colors">
                             {!! $panelCorner !!}
-                            <span class="relative block denomination text-[clamp(1.625rem,1.3rem+1.2vw,2.25rem)] leading-none text-white">Buy one piece</span>
-                            <span class="relative mt-2 block text-[0.8125rem] text-brand-200">For your home: shop prices, delivered across Bangladesh.</span>
-                            <span class="relative mt-3 block pt-2 border-t border-brand-700 serial text-xs font-semibold text-brand-200">Retail · min. 1 piece</span>
-                            <span class="relative mt-3 inline-flex items-center gap-1.5 text-sm font-bold text-white">
+                            <span class="{{ $panelTitleClass }}">Buy one piece</span>
+                            <span class="{{ $panelBlurbClass }}">For your home: shop prices, delivered across Bangladesh.</span>
+                            <span class="{{ $panelSerialClass }} text-brand-200">Retail · min. 1 piece</span>
+                            <span class="{{ $panelCtaClass }}">
                                 Start shopping
                                 <svg class="w-4 h-4 transition-transform group-hover:translate-y-0.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14m0 0l-5-5m5 5l5-5"/></svg>
                             </span>
@@ -43,31 +57,31 @@
                         @if ($isWholesaleUser)
                             <a href="{{ route('catalog.index', ['channel' => 'wholesale']) }}#all-products" class="{{ $panelClass }} hover:bg-brand-950 transition-colors">
                                 {!! $panelCorner !!}
-                                <span class="relative block denomination text-[clamp(1.625rem,1.3rem+1.2vw,2.25rem)] leading-none text-white">Buy in bulk</span>
-                                <span class="relative mt-2 block text-[0.8125rem] text-brand-200">Wholesale prices are on for your account. Buy more to pay less per piece.</span>
-                                <span class="relative mt-3 block pt-2 border-t border-brand-700 serial text-xs font-semibold text-foil">Wholesale · on for your account</span>
-                                <span class="relative mt-3 inline-flex items-center gap-1.5 text-sm font-bold text-white">See wholesale products</span>
+                                <span class="{{ $panelTitleClass }}">Buy in bulk</span>
+                                <span class="{{ $panelBlurbClass }}">Wholesale prices are on for your account. Buy more to pay less per piece.</span>
+                                <span class="{{ $panelSerialClass }} text-foil">Wholesale · on for your account</span>
+                                <span class="{{ $panelCtaClass }}">See wholesale products</span>
                             </a>
                         @elseif ($isWholesalePending)
                             <div class="{{ $panelClass }}">
                                 {!! $panelCorner !!}
-                                <span class="relative block denomination text-[clamp(1.625rem,1.3rem+1.2vw,2.25rem)] leading-none text-white">Buy in bulk</span>
-                                <span class="relative mt-2 block text-[0.8125rem] text-brand-200">Your wholesale application is under review. Until it is approved you see shop prices. Wholesale prices appear here as soon as it is.</span>
-                                <span class="relative mt-3 block pt-2 border-t border-brand-700 serial text-xs font-semibold text-brand-200">Wholesale · application under review</span>
+                                <span class="{{ $panelTitleClass }}">Buy in bulk</span>
+                                <span class="{{ $panelBlurbClass }}">Your wholesale application is under review. Until it is approved you see shop prices. Wholesale prices appear here as soon as it is.</span>
+                                <span class="{{ $panelSerialClass }} text-brand-200">Wholesale · application under review</span>
                             </div>
                         @else
                             <a href="{{ route('wholesale.upgrade') }}" class="{{ $panelClass }} hover:bg-brand-950 transition-colors">
                                 {!! $panelCorner !!}
-                                <span class="relative block denomination text-[clamp(1.625rem,1.3rem+1.2vw,2.25rem)] leading-none text-white">Buy in bulk</span>
-                                <span class="relative mt-2 block text-[0.8125rem] text-brand-200">Buying for a business? Get lower prices when you buy in bulk, once your trade licence is checked.</span>
-                                <span class="relative mt-3 block pt-2 border-t border-brand-700 serial text-xs font-semibold text-brand-200">Wholesale · minimum set by each factory</span>
-                                <span class="relative mt-3 inline-flex items-center gap-1.5 text-sm font-bold text-white underline decoration-white/40 underline-offset-4 group-hover:decoration-white">Apply for wholesale prices</span>
+                                <span class="{{ $panelTitleClass }}">Buy in bulk</span>
+                                <span class="{{ $panelBlurbClass }}">Buying for a business? Get lower prices when you buy in bulk, once your trade licence is checked.</span>
+                                <span class="{{ $panelSerialClass }} text-brand-200">Wholesale · minimum set by each factory</span>
+                                <span class="{{ $panelCtaClass }} underline decoration-white/40 underline-offset-4 group-hover:decoration-white">Apply for wholesale prices</span>
                             </a>
                         @endif
                     </div>
                 </div>
 
-                @if ($heroBanners->isNotEmpty())
+                @if ($hasHeroBanners)
                     <!-- Campaign plate: admin banners inside an engraved frame -->
                     <div
                         x-data="{
@@ -98,12 +112,12 @@
                         @touchend="const dx = $event.changedTouches[0].clientX - touchX; if (Math.abs(dx) > 40) { dx < 0 ? next() : prev() } start()"
                         @keydown.arrow-right="next()"
                         @keydown.arrow-left="prev()"
-                        class="relative min-w-0 p-2 sm:p-2.5 rounded-xl bg-brand-900/70 ring-1 ring-brand-600"
+                        class="relative order-first min-w-0 p-2 sm:p-2.5 rounded-xl bg-brand-900/70 ring-1 ring-brand-600"
                         role="region"
                         aria-roledescription="carousel"
                         aria-label="Campaigns"
                     >
-                        <div class="relative aspect-[4/3] sm:aspect-[16/9] rounded-lg overflow-hidden bg-brand-950 ring-1 ring-white/10">
+                        <div class="relative aspect-[4/3] sm:aspect-[16/9] lg:aspect-[21/9] rounded-lg overflow-hidden bg-brand-950 ring-1 ring-white/10">
                             @foreach ($heroBanners as $index => $banner)
                                 <div
                                     x-show="active === {{ $index }}"
@@ -119,32 +133,44 @@
                                     aria-roledescription="slide"
                                     aria-label="{{ $index + 1 }} of {{ $heroBanners->count() }}"
                                 >
-                                    <picture class="block w-full h-full">
-                                        @if ($banner->mobile_image_src)
-                                            <source media="(max-width: 639px)" srcset="{{ $banner->mobile_image_src }}">
-                                        @endif
-                                        <img
-                                            src="{{ $banner->desktop_image_src }}"
-                                            alt="{{ $banner->title }}"
-                                            class="w-full h-full object-cover object-center"
-                                            loading="{{ $index === 0 ? 'eager' : 'lazy' }}"
-                                            @if ($index === 0) fetchpriority="high" @endif
-                                        />
-                                    </picture>
+                                    <!-- The photo is the whole plate: nothing sits on top of it -->
+                                    <a href="{{ $banner->link_url }}" tabindex="-1" class="block w-full h-full">
+                                        <picture class="block w-full h-full">
+                                            @if ($banner->mobile_image_src)
+                                                <source media="(max-width: 639px)" srcset="{{ $banner->mobile_image_src }}">
+                                            @endif
+                                            <img
+                                                src="{{ $banner->desktop_image_src }}"
+                                                alt="{{ $banner->title }}"
+                                                class="w-full h-full object-cover object-center"
+                                                loading="{{ $index === 0 ? 'eager' : 'lazy' }}"
+                                                @if ($index === 0) fetchpriority="high" @endif
+                                            />
+                                        </picture>
+                                    </a>
+                                </div>
+                            @endforeach
+                        </div>
 
-                                    <!-- Caption plate: solid ink, never a wash over the photo -->
-                                    <div class="absolute left-0 bottom-0 max-w-[min(30rem,calc(100%-1.5rem))] m-3 sm:m-4 p-4 sm:p-5 rounded-md bg-ink-950/92 text-white">
+                        <!-- Caption strip: lives in the frame below the photo; captions share one grid cell so the height never jumps -->
+                        <div class="grid pt-3 sm:pt-4 px-1 sm:px-2">
+                            @foreach ($heroBanners as $index => $banner)
+                                <div
+                                    class="[grid-area:1/1] flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 sm:gap-6 text-white transition-opacity duration-500 {{ $index !== 0 ? 'invisible opacity-0' : '' }}"
+                                    :class="{ 'invisible opacity-0': active !== {{ $index }} }"
+                                >
+                                    <div class="min-w-0">
                                         @if ($banner->badge_text)
                                             <span class="stamp bg-foil text-ink-950 mb-2">{{ $banner->badge_text }}</span>
                                         @endif
-                                        <h2 class="text-lg sm:text-2xl font-extrabold leading-tight line-clamp-2 text-balance" style="font-stretch: 112%">{{ $banner->title }}</h2>
+                                        <h2 class="text-base sm:text-xl font-extrabold leading-snug line-clamp-2 text-balance" style="font-stretch: 112%">{{ $banner->title }}</h2>
                                         @if ($banner->subtitle)
-                                            <p class="hidden sm:block mt-1 text-sm text-ink-300 line-clamp-2">{{ $banner->subtitle }}</p>
+                                            <p class="hidden sm:block mt-0.5 text-sm text-brand-200/80 line-clamp-1">{{ $banner->subtitle }}</p>
                                         @endif
-                                        <a href="{{ $banner->link_url }}" class="btn btn-sm mt-3 bg-white text-ink-950 hover:bg-brand-100">
-                                            {{ $banner->button_text ?? 'Shop Now' }}
-                                        </a>
                                     </div>
+                                    <a href="{{ $banner->link_url }}" class="btn btn-sm shrink-0 self-start sm:self-auto bg-white text-ink-950 hover:bg-brand-100">
+                                        {{ $banner->button_text ?? 'Shop Now' }}
+                                    </a>
                                 </div>
                             @endforeach
                         </div>
