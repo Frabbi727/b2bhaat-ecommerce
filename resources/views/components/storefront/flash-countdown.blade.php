@@ -65,16 +65,16 @@
     }"
     role="timer"
     :aria-label="@js($displayLabel) + ' ' + spoken"
-    class="flex items-center gap-1.5 self-start sm:self-auto bg-slate-950/60 px-3 sm:px-4 py-2 rounded-2xl border border-rose-800/40 text-white"
+    class="inline-flex items-center gap-1 self-start sm:self-auto text-white"
 >
-    <span class="text-xs text-rose-100 font-semibold mr-1" aria-hidden="true">{{ $displayLabel }}</span>
+    <span class="text-[0.8125rem] font-semibold mr-1.5 opacity-85" aria-hidden="true">{{ $displayLabel }}</span>
     <template x-if="days > 0">
-        <span class="h-8 px-2 rounded-lg bg-rose-600 font-black text-xs tabular-nums flex items-center text-white" x-text="days + 'd'" aria-hidden="true"></span>
+        <span class="grid place-items-center h-9 min-w-9 px-1.5 rounded-md bg-white/12 ring-1 ring-white/25 denomination text-[0.9375rem]" aria-hidden="true"><span x-text="days + 'd'"></span></span>
     </template>
-    <div aria-hidden="true" class="w-8 h-8 rounded-lg bg-rose-600 font-black text-xs tabular-nums flex items-center justify-center text-white" x-text="String(hours).padStart(2, '0')">00</div>
-    <span class="font-bold text-rose-300" aria-hidden="true">:</span>
-    <div aria-hidden="true" class="w-8 h-8 rounded-lg bg-rose-600 font-black text-xs tabular-nums flex items-center justify-center text-white" x-text="String(minutes).padStart(2, '0')">00</div>
-    <span class="font-bold text-rose-300" aria-hidden="true">:</span>
-    <div aria-hidden="true" class="w-8 h-8 rounded-lg bg-rose-600 font-black text-xs tabular-nums flex items-center justify-center text-white" x-text="String(seconds).padStart(2, '0')">00</div>
+    <span aria-hidden="true" class="grid place-items-center h-9 w-9 rounded-md bg-white/12 ring-1 ring-white/25 denomination text-[0.9375rem]" x-text="String(hours).padStart(2, '0')">00</span>
+    <span class="font-bold opacity-60" aria-hidden="true">:</span>
+    <span aria-hidden="true" class="grid place-items-center h-9 w-9 rounded-md bg-white/12 ring-1 ring-white/25 denomination text-[0.9375rem]" x-text="String(minutes).padStart(2, '0')">00</span>
+    <span class="font-bold opacity-60" aria-hidden="true">:</span>
+    <span aria-hidden="true" class="grid place-items-center h-9 w-9 rounded-md bg-white text-deal-800 denomination text-[0.9375rem]" x-text="String(seconds).padStart(2, '0')">00</span>
 </div>
 @endif

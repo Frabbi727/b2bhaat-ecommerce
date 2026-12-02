@@ -17,6 +17,14 @@ class SellerStore extends Component
 {
     use WithPagination;
 
+    /**
+     * Storefront pages share one pagination look.
+     */
+    public function paginationView(): string
+    {
+        return 'components.storefront.pagination';
+    }
+
     public SellerProfile $sellerProfile;
 
     public string $search = '';

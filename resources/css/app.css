@@ -3,9 +3,125 @@
 @source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
 @source '../../storage/framework/views/*.php';
 
+/*
+ * Storefront type: Archivo, one variable family used at three widths.
+ * Expanded (font-stretch 125%) for headlines and prices, normal for the interface,
+ * condensed (75%) for lot lines, serials and fine print.
+ */
+@font-face {
+    font-family: 'Archivo';
+    font-style: normal;
+    font-weight: 100 900;
+    font-stretch: 62% 125%;
+    font-display: swap;
+    src: url('/fonts/archivo/archivo-var-latin-ext.woff2') format('woff2');
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+    font-family: 'Archivo';
+    font-style: normal;
+    font-weight: 100 900;
+    font-stretch: 62% 125%;
+    font-display: swap;
+    src: url('/fonts/archivo/archivo-var-latin.woff2') format('woff2');
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 @theme {
-    --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
-        'Segoe UI Symbol', 'Noto Color Emoji';
+    --font-sans: 'Archivo', ui-sans-serif, system-ui, sans-serif, 'Noto Sans Bengali', 'Nirmala UI', 'Bangla Sangam MN', 'Apple Color Emoji', 'Segoe UI Emoji';
+
+    /* Note paper: the page ground, a cool fibre white. */
+    --color-paper: #f2f4ef;
+
+    /* Intaglio green: the brand field, buttons and links. */
+    --color-brand-50: #eef5f1;
+    --color-brand-100: #d5e8de;
+    --color-brand-200: #aed2c0;
+    --color-brand-300: #7db59c;
+    --color-brand-400: #4e9479;
+    --color-brand-500: #2f785e;
+    --color-brand-600: #1f6049;
+    --color-brand-700: #184e3d;
+    --color-brand-800: #123f33;
+    --color-brand-900: #0d3029;
+    --color-brand-950: #08201b;
+
+    /* Ink: neutrals tinted toward the green, used for all text and rules. */
+    --color-ink-50: #f6f7f4;
+    --color-ink-100: #eceeea;
+    --color-ink-200: #dce0da;
+    --color-ink-300: #c2c8c0;
+    --color-ink-400: #868e85;
+    --color-ink-500: #636c63;
+    --color-ink-600: #4b544c;
+    --color-ink-700: #363e38;
+    --color-ink-800: #232a25;
+    --color-ink-900: #161c18;
+    --color-ink-950: #0f1714;
+
+    /* Security thread: the logo's sky blue. Light tone for rules and focus, dark tone for text. */
+    --color-thread: #4fa8f0;
+    --color-thread-100: #dcecfb;
+    --color-thread-700: #1b65a8;
+
+    /* Deal ink: discounts and flash sales only. */
+    --color-deal-50: #fcf0f5;
+    --color-deal-100: #f7d9e6;
+    --color-deal-200: #eeb3cc;
+    --color-deal-500: #c83a76;
+    --color-deal-600: #b3245f;
+    --color-deal-700: #951c4f;
+    --color-deal-800: #74163e;
+
+    /* Foil: the verified seal and the wholesale ladder only. */
+    --color-foil: #c9a227;
+    --color-foil-100: #f6edcc;
+    --color-foil-700: #7a5f0e;
+
+    /* Square-shouldered panels: the radius scale is tightened across the storefront. */
+    --radius-lg: 0.375rem;
+    --radius-xl: 0.5rem;
+    --radius-2xl: 0.625rem;
+    --radius-3xl: 0.75rem;
+
+    --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+
+    --animate-draw: draw 1.6s var(--ease-out-quint) both;
+    --animate-tick: tick 0.45s var(--ease-out-quint);
+    --animate-shimmer: shimmer 1.4s linear infinite;
+
+    @keyframes draw {
+        from {
+            opacity: 0;
+            transform: rotate(-12deg) scale(0.94);
+        }
+        to {
+            opacity: 1;
+            transform: rotate(0) scale(1);
+        }
+    }
+
+    @keyframes tick {
+        0% {
+            transform: translateY(0);
+        }
+        35% {
+            transform: translateY(-3px) scale(1.12);
+        }
+        100% {
+            transform: translateY(0) scale(1);
+        }
+    }
+
+    @keyframes shimmer {
+        from {
+            background-position: -200% 0;
+        }
+        to {
+            background-position: 200% 0;
+        }
+    }
 }
 
 [x-cloak] {
@@ -20,18 +136,415 @@
     }
 }
 
+/* Engraved guilloche drawn from an SVG mask, coloured by currentColor. */
+@utility guilloche {
+    background-color: currentColor;
+    mask: url('/images/brand/guilloche-rosette.svg') center / contain no-repeat;
+}
+
+@utility guilloche-band {
+    background-color: currentColor;
+    mask: url('/images/brand/guilloche-band.svg') left center / 240px 48px repeat-x;
+}
+
+/* Prices are set like denominations: expanded, heavy, tabular. */
+@utility denomination {
+    font-stretch: 118%;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+}
+
+/* Lot lines and serials: condensed, tabular, slightly tracked. */
+@utility serial {
+    font-stretch: 78%;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.01em;
+}
+
+/* Headlines: expanded width, tight leading. */
+@utility display {
+    font-stretch: 122%;
+    font-weight: 800;
+    letter-spacing: -0.025em;
+    line-height: 1.02;
+    text-wrap: balance;
+}
+
+@utility skeleton {
+    background: linear-gradient(90deg, var(--color-ink-100) 25%, var(--color-ink-50) 50%, var(--color-ink-100) 75%);
+    background-size: 200% 100%;
+    animation: var(--animate-shimmer);
+}
+
 @layer base {
+    html {
+        background-color: var(--color-paper);
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+        font-feature-settings: 'ss01' off;
+        text-rendering: optimizeLegibility;
+    }
+
     ::selection {
-        background-color: var(--color-indigo-100);
-        color: var(--color-indigo-950);
+        background-color: var(--color-thread-100);
+        color: var(--color-brand-950);
     }
 
     :focus-visible {
-        outline-color: var(--color-indigo-500);
+        outline: 2px solid var(--color-thread-700);
+        outline-offset: 2px;
     }
 
     input,
     textarea {
-        caret-color: var(--color-indigo-600);
+        caret-color: var(--color-brand-600);
+    }
+
+    a {
+        text-underline-offset: 0.2em;
+        text-decoration-thickness: 1px;
+    }
+
+    /* Form controls across the storefront share one height, border and focus treatment. */
+    input[type='text'],
+    input[type='search'],
+    input[type='email'],
+    input[type='tel'],
+    input[type='number'],
+    input[type='password'],
+    select,
+    textarea {
+        border-color: var(--color-ink-300);
+        accent-color: var(--color-brand-600);
+
+        &:focus {
+            border-color: var(--color-brand-600);
+            outline: 2px solid color-mix(in oklab, var(--color-brand-600) 22%, transparent);
+            outline-offset: 0;
+        }
+
+        &::placeholder {
+            color: var(--color-ink-500);
+        }
+    }
+
+    input[type='checkbox'],
+    input[type='radio'] {
+        accent-color: var(--color-brand-700);
+    }
+
+    * {
+        scrollbar-color: var(--color-ink-300) transparent;
+        scrollbar-width: thin;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+            animation-duration: 0.01ms !important;
+            animation-iteration-count: 1 !important;
+            transition-duration: 0.01ms !important;
+            scroll-behavior: auto !important;
+        }
+    }
+}
+
+@layer components {
+    /* Buttons: one press response everywhere. */
+    .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+        height: 2.75rem;
+        padding-inline: 1.125rem;
+        border-radius: var(--radius-lg);
+        font-size: 0.875rem;
+        font-weight: 700;
+        line-height: 1;
+        white-space: nowrap;
+        cursor: pointer;
+        transition:
+            background-color 160ms var(--ease-out-quint),
+            color 160ms var(--ease-out-quint),
+            border-color 160ms var(--ease-out-quint),
+            transform 120ms var(--ease-out-quint);
+
+        &:active:not(:disabled) {
+            transform: translateY(1px) scale(0.985);
+        }
+
+        &:disabled {
+            opacity: 0.55;
+            cursor: not-allowed;
+        }
+    }
+
+    .btn-sm {
+        height: 2.25rem;
+        padding-inline: 0.875rem;
+        font-size: 0.8125rem;
+    }
+
+    .btn-lg {
+        height: 3.25rem;
+        padding-inline: 1.5rem;
+        font-size: 0.9375rem;
+    }
+
+    .btn-primary {
+        background-color: var(--color-brand-800);
+        color: #fff;
+
+        &:hover:not(:disabled) {
+            background-color: var(--color-brand-700);
+        }
+    }
+
+    .btn-ink {
+        background-color: var(--color-ink-950);
+        color: #fff;
+
+        &:hover:not(:disabled) {
+            background-color: var(--color-brand-800);
+        }
+    }
+
+    .btn-deal {
+        background-color: var(--color-deal-600);
+        color: #fff;
+
+        &:hover:not(:disabled) {
+            background-color: var(--color-deal-700);
+        }
+    }
+
+    .btn-outline {
+        background-color: #fff;
+        color: var(--color-ink-900);
+        border: 1px solid var(--color-ink-300);
+
+        &:hover:not(:disabled) {
+            border-color: var(--color-ink-900);
+        }
+    }
+
+    .btn-quiet {
+        background-color: var(--color-ink-100);
+        color: var(--color-ink-900);
+
+        &:hover:not(:disabled) {
+            background-color: var(--color-ink-200);
+        }
+    }
+
+    /* Panels: white sheets with a hairline, no floating shadow. */
+    .panel {
+        background-color: #fff;
+        border: 1px solid var(--color-ink-200);
+        border-radius: var(--radius-xl);
+    }
+
+    /* Section heading: expanded type, hairline rule running to the edge. */
+    .section-head {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 1rem;
+        padding-bottom: 0.75rem;
+        margin-bottom: 1.25rem;
+        border-bottom: 1px solid var(--color-ink-200);
+    }
+
+    .section-title {
+        font-size: clamp(1.25rem, 1rem + 1vw, 1.75rem);
+        font-stretch: 120%;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+        line-height: 1.1;
+        color: var(--color-ink-950);
+        text-wrap: balance;
+    }
+
+    .text-link {
+        font-weight: 700;
+        color: var(--color-brand-700);
+        text-decoration: underline;
+        text-decoration-color: color-mix(in oklab, var(--color-brand-700) 35%, transparent);
+
+        &:hover {
+            color: var(--color-brand-900);
+            text-decoration-color: currentColor;
+        }
+    }
+
+    /* Ruled border cells: the category strip. The active cell floods green. */
+    .cell-strip {
+        display: flex;
+        overflow-x: auto;
+        scrollbar-width: none;
+        border-inline-start: 1px solid var(--color-ink-200);
+
+        &::-webkit-scrollbar {
+            display: none;
+        }
+    }
+
+    .cell {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5rem;
+        flex-shrink: 0;
+        height: 2.75rem;
+        padding-inline: 1rem;
+        border-inline-end: 1px solid var(--color-ink-200);
+        font-size: 0.8125rem;
+        font-weight: 600;
+        color: var(--color-ink-800);
+        white-space: nowrap;
+        transition:
+            background-color 160ms var(--ease-out-quint),
+            color 160ms var(--ease-out-quint);
+
+        &:hover {
+            background-color: var(--color-ink-50);
+            color: var(--color-ink-950);
+        }
+
+        &[aria-current='page'],
+        &.is-active {
+            background-color: var(--color-brand-800);
+            color: #fff;
+        }
+    }
+
+    /* Lot line: the numbered fine print under every product. */
+    .lot-line {
+        font-size: 0.75rem;
+        font-stretch: 80%;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: 0.01em;
+        color: var(--color-ink-500);
+    }
+
+    /* Verified seal: a small engraved stamp, never colour alone. */
+    .seal {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.25rem;
+        padding: 0.0625rem 0.375rem 0.0625rem 0.25rem;
+        border: 1px solid color-mix(in oklab, var(--color-foil) 60%, white);
+        border-radius: 999px;
+        background-color: var(--color-foil-100);
+        color: var(--color-foil-700);
+        font-size: 0.6875rem;
+        font-weight: 700;
+        line-height: 1.35;
+    }
+
+    /* Stamp: discount and status marks with a printed border. */
+    .stamp {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.25rem;
+        height: 1.375rem;
+        padding-inline: 0.4375rem;
+        border-radius: 0.25rem;
+        font-size: 0.6875rem;
+        font-weight: 800;
+        font-stretch: 110%;
+        font-variant-numeric: tabular-nums;
+        line-height: 1;
+    }
+
+    .stamp-deal {
+        background-color: var(--color-deal-600);
+        color: #fff;
+    }
+
+    .stamp-brand {
+        background-color: var(--color-brand-800);
+        color: #fff;
+    }
+
+    .stamp-line {
+        background-color: #fff;
+        color: var(--color-ink-800);
+        box-shadow: inset 0 0 0 1px var(--color-ink-300);
+    }
+
+    .stamp-struck {
+        background-color: var(--color-ink-100);
+        color: var(--color-ink-600);
+        text-decoration: line-through;
+    }
+
+    /* Quantity stepper used in the cart, quick view and product page. */
+    .stepper {
+        display: inline-flex;
+        align-items: stretch;
+        height: 2.75rem;
+        border: 1px solid var(--color-ink-300);
+        border-radius: var(--radius-lg);
+        background-color: #fff;
+        overflow: hidden;
+
+        & > button {
+            display: grid;
+            place-items: center;
+            width: 2.75rem;
+            color: var(--color-ink-800);
+            cursor: pointer;
+            transition: background-color 140ms var(--ease-out-quint);
+
+            &:hover:not(:disabled) {
+                background-color: var(--color-ink-100);
+            }
+
+            &:disabled {
+                color: var(--color-ink-300);
+                cursor: not-allowed;
+            }
+        }
+
+        & > input,
+        & > span {
+            width: 3.5rem;
+            border: 0;
+            border-inline: 1px solid var(--color-ink-200);
+            text-align: center;
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+            display: grid;
+            place-items: center;
+        }
+    }
+
+    /* Product sheet: cards printed on one ruled sheet, separated by hairlines rather than floating boxes. */
+    .product-sheet {
+        display: grid;
+        border-top: 1px solid var(--color-ink-200);
+        border-left: 1px solid var(--color-ink-200);
+        background-color: #fff;
+
+        & > * {
+            border-right: 1px solid var(--color-ink-200);
+            border-bottom: 1px solid var(--color-ink-200);
+        }
+    }
+
+    /* Dropdown surfaces share one sheet, shadow and entrance. */
+    .menu-sheet {
+        background-color: #fff;
+        border: 1px solid var(--color-ink-200);
+        border-radius: var(--radius-xl);
+        box-shadow:
+            0 1px 2px rgb(15 23 20 / 0.06),
+            0 12px 32px -8px rgb(15 23 20 / 0.18);
     }
 }

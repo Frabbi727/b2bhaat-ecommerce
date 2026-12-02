@@ -8,11 +8,11 @@
 @endphp
 {{ $intro }}
 @if ($errorPageIdentity['helpline'])
-    Helpline: <strong class="text-slate-800">{{ $errorPageIdentity['helpline'] }}</strong>
+    Helpline: <strong class="text-ink-800">{{ $errorPageIdentity['helpline'] }}</strong>
 @endif
 @if ($errorPageIdentity['email'])
-    @if ($errorPageIdentity['helpline']) • @endif Email: <strong class="text-slate-800">{{ $errorPageIdentity['email'] }}</strong>
+    @if ($errorPageIdentity['helpline']) • @endif Email: <strong class="text-ink-800">{{ $errorPageIdentity['email'] }}</strong>
 @endif
 @if (! $errorPageIdentity['helpline'] && ! $errorPageIdentity['email'])
-    Please try again in a few minutes.
+    {{ $fallback ?? 'Please try again in a few minutes.' }}
 @endif

@@ -1,5 +1,4 @@
-<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-10">
-    <!-- Feedback Alerts -->
+<div>
     {{-- Shown to the shopper as a toast (see the storefront layout); kept here as text for screen readers and tests. --}}
     @if ($feedbackMessage)
         <p class="sr-only">{{ $feedbackMessage }}</p>
@@ -11,167 +10,209 @@
     @endif
 
     @if (!$isFiltering)
-        <!-- ================= HOMEPAGE HERO BANNER SLIDER ================= -->
-        @if ($heroBanners->isNotEmpty())
-            <div
-                x-data="{
-                    active: 0,
-                    touchX: 0,
-                    total: {{ $heroBanners->count() }},
-                    timer: null,
-                    start() {
-                        this.timer = setInterval(() => { this.next() }, 5000);
-                    },
-                    stop() {
-                        clearInterval(this.timer);
-                    },
-                    next() {
-                        this.active = (this.active + 1) % this.total;
-                    },
-                    prev() {
-                        this.active = (this.active - 1 + this.total) % this.total;
-                    }
-                }"
-                x-init="start()"
-                @mouseenter="stop()"
-                @mouseleave="start()"
-                @touchstart.passive="touchX = $event.touches[0].clientX; stop()"
-                @touchend="const dx = $event.changedTouches[0].clientX - touchX; if (Math.abs(dx) > 40) { dx < 0 ? next() : prev() } start()"
-                class="relative rounded-3xl overflow-hidden shadow-xl border border-slate-200/80 bg-slate-900 aspect-4/3 sm:aspect-21/9"
-            >
-                @foreach ($heroBanners as $index => $banner)
-                    <div
-                        x-show="active === {{ $index }}"
-                        x-transition:enter="transition ease-out duration-500"
-                        x-transition:enter-start="opacity-0 scale-95"
-                        x-transition:enter-end="opacity-100 scale-100"
-                        x-transition:leave="transition ease-in duration-300"
-                        x-transition:leave-start="opacity-100 scale-100"
-                        x-transition:leave-end="opacity-0 scale-95"
-                        class="absolute inset-0 w-full h-full"
-                    >
-                        <!-- Banner Image -->
-                        <picture class="block w-full h-full">
-                        @if ($banner->mobile_image_src)
-                            <source media="(max-width: 639px)" srcset="{{ $banner->mobile_image_src }}">
-                        @endif
-                        <img
-                            src="{{ $banner->desktop_image_src }}"
-                            alt="{{ $banner->title }}"
-                            class="w-full h-full object-cover object-center brightness-90"
-                            loading="{{ $index === 0 ? 'eager' : 'lazy' }}"
-                        />
-                        </picture>
+        <!-- ================= ENGRAVED FIELD: what this is, the two ways to buy, and this week's campaigns ================= -->
+        <section aria-labelledby="home-hero-heading" class="relative overflow-hidden bg-brand-800 text-white">
+            <div class="guilloche absolute -right-[14rem] -top-[10rem] w-[44rem] h-[44rem] sm:w-[56rem] sm:h-[56rem] text-brand-600 animate-draw pointer-events-none" aria-hidden="true"></div>
+            <div class="guilloche absolute -left-[18rem] bottom-[-22rem] w-[36rem] h-[36rem] text-brand-700/60 pointer-events-none hidden lg:block" aria-hidden="true"></div>
 
-                        <!-- Gradient Overlay with Content -->
-                        <div class="absolute inset-0 bg-gradient-to-t sm:bg-gradient-to-r from-slate-950/90 via-slate-900/60 to-transparent flex items-end sm:items-center">
-                            <div class="max-w-2xl px-5 sm:px-12 pt-8 pb-10 sm:py-8 text-white space-y-2 sm:space-y-3">
-                                @if ($banner->badge_text)
-                                    <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-amber-400 text-slate-950 shadow-sm">
-                                        {{ $banner->badge_text }}
-                                    </span>
-                                @endif
-                                <h2 class="text-xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-tight line-clamp-2">
-                                    {{ $banner->title }}
-                                </h2>
-                                @if ($banner->subtitle)
-                                    <p class="text-xs sm:text-base text-slate-200 line-clamp-2 max-w-lg">
-                                        {{ $banner->subtitle }}
-                                    </p>
-                                @endif
-                                <div class="pt-2">
-                                    <a
-                                        href="{{ $banner->link_url }}"
-                                        class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs sm:text-sm tracking-wide shadow-lg transition transform hover:-translate-y-0.5"
-                                    >
-                                        <span>{{ $banner->button_text ?? 'Shop Now' }}</span>
-                                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>
-                                    </a>
+            <div class="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 pb-10 sm:pt-12 sm:pb-14 grid gap-8 lg:gap-12 {{ $heroBanners->isNotEmpty() ? 'lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]' : '' }} items-center">
+                <div class="min-w-0">
+                    <h1 id="home-hero-heading" class="display text-[clamp(2.125rem,1.4rem+3.2vw,3.75rem)] text-white max-w-[14ch]">
+                        Buy straight from the factory.
+                    </h1>
+                    <p class="mt-4 max-w-md text-[1.0625rem] leading-relaxed text-brand-100">
+                        One piece at the shop price, or in bulk at wholesale prices. Your payment is held until the parcel reaches you.
+                    </p>
+
+                    <!-- The two ways to buy, set as two denomination panels -->
+                    @php
+                        $panelClass = 'group relative overflow-hidden block bg-brand-900 p-4 sm:p-5';
+                        $panelCorner = '<span class="guilloche absolute -right-16 -bottom-16 w-40 h-40 text-brand-700 pointer-events-none" aria-hidden="true"></span>';
+                    @endphp
+                    <div class="mt-7 grid grid-cols-1 sm:grid-cols-2 gap-px bg-brand-600 ring-1 ring-brand-600 rounded-lg overflow-hidden max-w-xl">
+                        <a href="#all-products" class="{{ $panelClass }} hover:bg-brand-950 transition-colors">
+                            {!! $panelCorner !!}
+                            <span class="relative block denomination text-[clamp(1.625rem,1.3rem+1.2vw,2.25rem)] leading-none text-white">Buy one piece</span>
+                            <span class="relative mt-2 block text-[0.8125rem] text-brand-200">For your home: shop prices, delivered across Bangladesh.</span>
+                            <span class="relative mt-3 block pt-2 border-t border-brand-700 serial text-xs font-semibold text-brand-200">Retail · min. 1 piece</span>
+                            <span class="relative mt-3 inline-flex items-center gap-1.5 text-sm font-bold text-white">
+                                Start shopping
+                                <svg class="w-4 h-4 transition-transform group-hover:translate-y-0.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14m0 0l-5-5m5 5l5-5"/></svg>
+                            </span>
+                        </a>
+                        @if ($isWholesaleUser)
+                            <a href="{{ route('catalog.index', ['channel' => 'wholesale']) }}#all-products" class="{{ $panelClass }} hover:bg-brand-950 transition-colors">
+                                {!! $panelCorner !!}
+                                <span class="relative block denomination text-[clamp(1.625rem,1.3rem+1.2vw,2.25rem)] leading-none text-white">Buy in bulk</span>
+                                <span class="relative mt-2 block text-[0.8125rem] text-brand-200">Wholesale prices are on for your account. Buy more to pay less per piece.</span>
+                                <span class="relative mt-3 block pt-2 border-t border-brand-700 serial text-xs font-semibold text-foil">Wholesale · on for your account</span>
+                                <span class="relative mt-3 inline-flex items-center gap-1.5 text-sm font-bold text-white">See wholesale products</span>
+                            </a>
+                        @elseif ($isWholesalePending)
+                            <div class="{{ $panelClass }}">
+                                {!! $panelCorner !!}
+                                <span class="relative block denomination text-[clamp(1.625rem,1.3rem+1.2vw,2.25rem)] leading-none text-white">Buy in bulk</span>
+                                <span class="relative mt-2 block text-[0.8125rem] text-brand-200">Your wholesale application is under review. Until it is approved you see shop prices. Wholesale prices appear here as soon as it is.</span>
+                                <span class="relative mt-3 block pt-2 border-t border-brand-700 serial text-xs font-semibold text-brand-200">Wholesale · application under review</span>
+                            </div>
+                        @else
+                            <a href="{{ route('wholesale.upgrade') }}" class="{{ $panelClass }} hover:bg-brand-950 transition-colors">
+                                {!! $panelCorner !!}
+                                <span class="relative block denomination text-[clamp(1.625rem,1.3rem+1.2vw,2.25rem)] leading-none text-white">Buy in bulk</span>
+                                <span class="relative mt-2 block text-[0.8125rem] text-brand-200">Buying for a business? Get lower prices when you buy in bulk, once your trade licence is checked.</span>
+                                <span class="relative mt-3 block pt-2 border-t border-brand-700 serial text-xs font-semibold text-brand-200">Wholesale · minimum set by each factory</span>
+                                <span class="relative mt-3 inline-flex items-center gap-1.5 text-sm font-bold text-white underline decoration-white/40 underline-offset-4 group-hover:decoration-white">Apply for wholesale prices</span>
+                            </a>
+                        @endif
+                    </div>
+                </div>
+
+                @if ($heroBanners->isNotEmpty())
+                    <!-- Campaign plate: admin banners inside an engraved frame -->
+                    <div
+                        x-data="{
+                            active: 0,
+                            touchX: 0,
+                            total: {{ $heroBanners->count() }},
+                            timer: null,
+                            start() {
+                                if (this.total < 2 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) { return; }
+                                clearInterval(this.timer);
+                                this.timer = setInterval(() => { this.next() }, 6000);
+                            },
+                            stop() {
+                                clearInterval(this.timer);
+                            },
+                            next() {
+                                this.active = (this.active + 1) % this.total;
+                            },
+                            prev() {
+                                this.active = (this.active - 1 + this.total) % this.total;
+                            }
+                        }"
+                        x-init="start()"
+                        @mouseenter="stop()"
+                        @mouseleave="start()"
+                        @focusin="stop()"
+                        @touchstart.passive="touchX = $event.touches[0].clientX; stop()"
+                        @touchend="const dx = $event.changedTouches[0].clientX - touchX; if (Math.abs(dx) > 40) { dx < 0 ? next() : prev() } start()"
+                        @keydown.arrow-right="next()"
+                        @keydown.arrow-left="prev()"
+                        class="relative min-w-0 p-2 sm:p-2.5 rounded-xl bg-brand-900/70 ring-1 ring-brand-600"
+                        role="region"
+                        aria-roledescription="carousel"
+                        aria-label="Campaigns"
+                    >
+                        <div class="relative aspect-[4/3] sm:aspect-[16/9] rounded-lg overflow-hidden bg-brand-950 ring-1 ring-white/10">
+                            @foreach ($heroBanners as $index => $banner)
+                                <div
+                                    x-show="active === {{ $index }}"
+                                    @if ($index !== 0) x-cloak @endif
+                                    x-transition:enter="transition ease-out duration-700"
+                                    x-transition:enter-start="opacity-0 scale-[1.03]"
+                                    x-transition:enter-end="opacity-100 scale-100"
+                                    x-transition:leave="transition ease-in duration-300"
+                                    x-transition:leave-start="opacity-100"
+                                    x-transition:leave-end="opacity-0"
+                                    class="absolute inset-0"
+                                    role="group"
+                                    aria-roledescription="slide"
+                                    aria-label="{{ $index + 1 }} of {{ $heroBanners->count() }}"
+                                >
+                                    <picture class="block w-full h-full">
+                                        @if ($banner->mobile_image_src)
+                                            <source media="(max-width: 639px)" srcset="{{ $banner->mobile_image_src }}">
+                                        @endif
+                                        <img
+                                            src="{{ $banner->desktop_image_src }}"
+                                            alt="{{ $banner->title }}"
+                                            class="w-full h-full object-cover object-center"
+                                            loading="{{ $index === 0 ? 'eager' : 'lazy' }}"
+                                            @if ($index === 0) fetchpriority="high" @endif
+                                        />
+                                    </picture>
+
+                                    <!-- Caption plate: solid ink, never a wash over the photo -->
+                                    <div class="absolute left-0 bottom-0 max-w-[min(30rem,calc(100%-1.5rem))] m-3 sm:m-4 p-4 sm:p-5 rounded-md bg-ink-950/92 text-white">
+                                        @if ($banner->badge_text)
+                                            <span class="stamp bg-foil text-ink-950 mb-2">{{ $banner->badge_text }}</span>
+                                        @endif
+                                        <h2 class="text-lg sm:text-2xl font-extrabold leading-tight line-clamp-2 text-balance" style="font-stretch: 112%">{{ $banner->title }}</h2>
+                                        @if ($banner->subtitle)
+                                            <p class="hidden sm:block mt-1 text-sm text-ink-300 line-clamp-2">{{ $banner->subtitle }}</p>
+                                        @endif
+                                        <a href="{{ $banner->link_url }}" class="btn btn-sm mt-3 bg-white text-ink-950 hover:bg-brand-100">
+                                            {{ $banner->button_text ?? 'Shop Now' }}
+                                        </a>
+                                    </div>
+                                </div>
+                            @endforeach
+                        </div>
+
+                        @if ($heroBanners->count() > 1)
+                            <div class="flex items-center justify-between gap-3 pt-2.5 px-1">
+                                <div class="flex items-center gap-1.5">
+                                    @foreach ($heroBanners as $index => $banner)
+                                        <button
+                                            @click="active = {{ $index }}"
+                                            type="button"
+                                            class="h-1.5 rounded-full transition-all duration-500 cursor-pointer"
+                                            :class="active === {{ $index }} ? 'w-8 bg-white' : 'w-3 bg-white/35 hover:bg-white/70'"
+                                            :aria-current="active === {{ $index }}"
+                                            aria-label="Show campaign {{ $index + 1 }}"
+                                        ></button>
+                                    @endforeach
+                                </div>
+                                <div class="flex items-center gap-1">
+                                    <button @click="prev()" type="button" class="grid place-items-center w-9 h-9 rounded-md text-white hover:bg-white/10 cursor-pointer" aria-label="Previous campaign">
+                                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
+                                    </button>
+                                    <button @click="next()" type="button" class="grid place-items-center w-9 h-9 rounded-md text-white hover:bg-white/10 cursor-pointer" aria-label="Next campaign">
+                                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+                                    </button>
                                 </div>
                             </div>
-                        </div>
+                        @endif
                     </div>
-                @endforeach
-
-                <!-- Prev & Next Arrow Controls -->
-                <button
-                    @click="prev()"
-                    type="button"
-                    class="absolute left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-slate-900/60 hover:bg-slate-900 text-white hidden sm:flex items-center justify-center backdrop-blur-sm transition z-20"
-                    aria-label="Previous Slide"
-                >
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M15 19l-7-7 7-7"/></svg>
-                </button>
-                <button
-                    @click="next()"
-                    type="button"
-                    class="absolute right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-slate-900/60 hover:bg-slate-900 text-white hidden sm:flex items-center justify-center backdrop-blur-sm transition z-20"
-                    aria-label="Next Slide"
-                >
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 5l7 7-7 7"/></svg>
-                </button>
-
-                <!-- Carousel Navigation Dots -->
-                <div class="absolute bottom-3 sm:bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-2 z-20">
-                    @foreach ($heroBanners as $index => $banner)
-                        <button
-                            @click="active = {{ $index }}"
-                            type="button"
-                            class="h-2 rounded-full transition-all"
-                            :class="active === {{ $index }} ? 'w-8 bg-amber-400' : 'w-2 bg-white/50 hover:bg-white'"
-                            aria-label="Go to slide {{ $index + 1 }}"
-                        ></button>
-                    @endforeach
-                </div>
+                @endif
             </div>
-        @endif
-
-        {{-- Wholesale status strip --}}
-        <div class="{{ $heroBanners->isNotEmpty() ? '-mt-4 sm:-mt-6' : '' }} flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-3 rounded-2xl bg-white border border-slate-200 text-xs sm:text-sm">
-            @if ($isWholesaleUser)
-                <span class="font-bold text-emerald-800">Wholesale prices are on for your account.</span>
-                <span class="text-slate-600">Buy more to pay less per piece.</span>
-            @elseif ($isWholesalePending)
-                <span class="font-bold text-slate-800">Your wholesale application is under review.</span>
-                <span class="text-slate-600">Until it is approved you see shop prices. Wholesale prices appear here as soon as it is.</span>
-            @else
-                <span class="text-slate-700"><strong class="text-slate-900">Buying for a business?</strong> Get lower prices when you buy in bulk.</span>
-                <a href="{{ route('wholesale.upgrade') }}" class="font-bold text-indigo-600 hover:text-indigo-800 hover:underline shrink-0">
-                    Apply for wholesale prices &rarr;
-                </a>
-            @endif
-        </div>
-
-        <!-- ================= CATEGORY SHOWCASE ================= -->
-        @if ($categories->isNotEmpty())
-            <section aria-labelledby="home-categories-heading">
-                <div class="flex items-end justify-between gap-4 mb-4">
-                    <div>
-                        <h2 id="home-categories-heading" class="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900">Browse by Industry Sector</h2>
-                        <p class="mt-0.5 text-xs sm:text-sm text-slate-500">Explore authentic electronics, gadgets, appliances & wholesale goods</p>
-                    </div>
-                    <a href="#all-products" class="shrink-0 text-xs sm:text-sm font-bold text-indigo-600 hover:text-indigo-800 transition">See all products &rarr;</a>
+            @if ($categories->isNotEmpty())
+                <!-- The field's bottom band: the sector cells below hang from this edge -->
+                <div class="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-4 pt-2 flex items-end justify-between gap-4 border-t border-brand-600/70">
+                    <h2 id="home-categories-heading" class="pt-4 text-xl sm:text-2xl font-extrabold text-white" style="font-stretch: 118%">Browse by Industry Sector</h2>
+                    <a href="#all-products" class="shrink-0 text-sm font-bold text-white underline underline-offset-4 decoration-white/40 hover:decoration-white">All products</a>
                 </div>
+            @endif
+        </section>
 
-                <div class="grid grid-cols-2 sm:grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] gap-3">
-                    @foreach ($categories->take(6) as $cat)
+        <!-- ================= CATEGORIES: a ruled row of picture cells ================= -->
+        @if ($categories->isNotEmpty())
+            <section aria-labelledby="home-categories-heading" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+
+                @php
+                    $homeCategories = $categories->take(6);
+                    $categoryColumns = [1 => 'lg:grid-cols-1', 2 => 'lg:grid-cols-2', 3 => 'lg:grid-cols-3', 4 => 'lg:grid-cols-4', 5 => 'lg:grid-cols-5', 6 => 'lg:grid-cols-6'][$homeCategories->count()];
+                @endphp
+                <div class="grid grid-cols-2 {{ $homeCategories->count() % 3 === 0 ? 'sm:grid-cols-3' : 'sm:grid-cols-2' }} {{ $categoryColumns }} border-l border-ink-200 bg-white">
+                    @foreach ($homeCategories as $cat)
                         <button
                             type="button"
                             wire:click="selectCategory({{ $cat->id }})"
-                            class="group flex items-center gap-3 p-3 rounded-2xl bg-white border border-slate-200 text-left transition hover:border-indigo-400 hover:shadow-md hover:shadow-slate-900/5 cursor-pointer focus-visible:outline-2 focus-visible:outline-indigo-500"
+                            class="group flex flex-col text-left p-3 sm:p-4 border-r border-b border-ink-200 hover:bg-ink-50 transition-colors cursor-pointer"
                         >
-                            <span class="grid place-items-center w-12 h-12 sm:w-14 sm:h-14 shrink-0 rounded-xl bg-indigo-50 overflow-hidden">
+                            <span class="block aspect-[5/4] lg:aspect-[16/10] w-full rounded-md overflow-hidden bg-brand-50">
                                 @if ($cat->icon_url)
-                                    <img src="{{ $cat->icon_url }}" alt="" class="w-full h-full object-cover transition group-hover:scale-105"/>
+                                    <img src="{{ $cat->icon_url }}" alt="" class="w-full h-full object-cover transition duration-700 ease-[var(--ease-out-quint)] group-hover:scale-[1.05]" loading="lazy"/>
                                 @else
-                                    <svg class="w-6 h-6 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"/></svg>
+                                    <span class="relative grid place-items-center w-full h-full text-brand-200 overflow-hidden">
+                                        <span class="guilloche absolute inset-[-30%]" aria-hidden="true"></span>
+                                        <span class="relative text-3xl font-extrabold text-brand-800" style="font-stretch: 125%" aria-hidden="true">{{ mb_substr($cat->name, 0, 1) }}</span>
+                                    </span>
                                 @endif
                             </span>
-                            <span class="min-w-0">
-                                <span class="block text-sm font-bold leading-snug text-slate-900 group-hover:text-indigo-600 line-clamp-2">{{ $cat->name }}</span>
-                                <span class="block mt-0.5 text-[11px] font-medium text-slate-500">
-                                    {{ $cat->children->isNotEmpty() ? $cat->children->count().' '.str('sub-category')->plural($cat->children->count()) : 'Shop now' }}
-                                </span>
+                            <span class="mt-3 block text-[0.9375rem] font-bold leading-snug text-ink-950 line-clamp-2 group-hover:underline decoration-ink-300">{{ $cat->name }}</span>
+                            <span class="mt-0.5 block lot-line">
+                                {{ $cat->children->isNotEmpty() ? $cat->children->count().' '.str('sub-category')->plural($cat->children->count()) : 'Shop now' }}
                             </span>
                         </button>
                     @endforeach
@@ -179,69 +220,61 @@
             </section>
         @endif
 
-        <!-- ================= FLASH SALE SECTION WITH LIVE COUNTDOWN ================= -->
+        <!-- ================= FLASH SALE: the deal-ink field ================= -->
         @if ($flashSaleProducts->isNotEmpty() && isset($activeFlashSale) && $activeFlashSale)
-            <section
-                id="flash-sales"
-                aria-labelledby="home-flash-heading"
-                class="scroll-mt-28 rounded-3xl bg-gradient-to-br from-rose-950 via-slate-900 to-indigo-950 p-4 sm:p-6 lg:p-8 text-white shadow-xl shadow-slate-900/10 lg:grid lg:grid-cols-[18rem_1fr] lg:gap-8"
-            >
-                <div class="flex flex-col gap-4 mb-5 lg:mb-0">
-                    <div class="flex items-start gap-3 lg:flex-col">
-                        <span class="grid place-items-center w-10 h-10 shrink-0 rounded-xl bg-rose-600 text-white shadow-md shadow-rose-950/40">
-                            <x-storefront.icon name="bolt" class="w-5 h-5" />
-                        </span>
-                        <div class="min-w-0">
-                            <div class="flex flex-wrap items-center gap-2">
-                                <h2 id="home-flash-heading" class="text-xl sm:text-2xl font-black tracking-tight text-white text-balance">{{ $activeFlashSale->name }}</h2>
-                                <span class="px-2 py-0.5 rounded-full bg-rose-500/25 border border-rose-400/40 text-rose-100 text-[11px] font-bold uppercase tracking-wider">Live now</span>
-                            </div>
+            <section id="flash-sales" aria-labelledby="home-flash-heading" class="scroll-mt-32 mt-12 sm:mt-16 relative overflow-hidden bg-deal-800 text-white">
+                <div class="guilloche absolute -left-40 -bottom-56 w-[34rem] h-[34rem] text-deal-700 pointer-events-none" aria-hidden="true"></div>
+                <div class="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-12 lg:grid lg:grid-cols-[17rem_1fr] lg:gap-10">
+                    <div class="flex flex-col gap-5 mb-6 lg:mb-0">
+                        <div>
+                            <h2 id="home-flash-heading" class="display text-[clamp(1.75rem,1.3rem+1.8vw,2.5rem)] text-white">{{ $activeFlashSale->name }}</h2>
+                            <span class="mt-2 inline-flex items-center gap-1.5 text-[0.8125rem] font-bold text-deal-100">
+                                <span class="w-2 h-2 rounded-full bg-white animate-pulse" aria-hidden="true"></span>
+                                Live now
+                            </span>
                             @if ($activeFlashSale->description)
-                                <p class="mt-1 text-xs sm:text-sm text-rose-100/80">{{ $activeFlashSale->description }}</p>
+                                <p class="mt-2 text-sm text-deal-100">{{ $activeFlashSale->description }}</p>
                             @endif
                         </div>
-                    </div>
-
-                    <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
                         <x-storefront.flash-countdown :ends-at="$activeFlashSale->ends_at" label="Ends in:" />
-                        <a href="{{ isset($liveCampaignsCount) && $liveCampaignsCount > 1 ? route('flash-sales.index') : route('flash-sales.show', $activeFlashSale->slug) }}" class="text-sm font-bold text-rose-200 hover:text-white underline underline-offset-4">
-                            {{ isset($liveCampaignsCount) && $liveCampaignsCount > 1 ? 'See all '.$liveCampaignsCount.' flash sales' : 'See every deal' }} &rarr;
+                        <a href="{{ isset($liveCampaignsCount) && $liveCampaignsCount > 1 ? route('flash-sales.index') : route('flash-sales.show', $activeFlashSale->slug) }}" class="self-start btn btn-sm bg-white text-deal-800 hover:bg-deal-50">
+                            {{ isset($liveCampaignsCount) && $liveCampaignsCount > 1 ? 'See all '.$liveCampaignsCount.' flash sales' : 'See every deal' }}
                         </a>
                     </div>
-                </div>
 
-                <div class="grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4">
-                    @foreach ($flashSaleProducts as $product)
-                        <x-storefront.product-card
-                            :product="$product"
-                            :wishlisted="in_array($product->id, $userWishlistIds)"
-                            :flash="true"
-                            :remaining-units="$flashDealStock[$product->id]['remaining'] ?? null"
-                            :stock-limit="$flashDealStock[$product->id]['limit'] ?? null"
-                            wire:key="flash-{{ $product->id }}"
-                            class="border-transparent shadow-md shadow-slate-950/30"
-                        />
-                    @endforeach
+                    <div class="product-sheet grid-cols-2 md:grid-cols-3 !border-deal-700 [&>*]:!border-deal-700 rounded-lg overflow-hidden">
+                        @foreach ($flashSaleProducts as $product)
+                            <x-storefront.product-card
+                                :product="$product"
+                                :wishlisted="in_array($product->id, $userWishlistIds)"
+                                :flash="true"
+                                :remaining-units="$flashDealStock[$product->id]['remaining'] ?? null"
+                                :stock-limit="$flashDealStock[$product->id]['limit'] ?? null"
+                                wire:key="flash-{{ $product->id }}"
+                            />
+                        @endforeach
+                    </div>
                 </div>
             </section>
         @endif
 
-        <!-- ================= FEATURED PRODUCTS SECTION ================= -->
+        <!-- ================= FEATURED ================= -->
         @if ($featuredProducts->isNotEmpty())
-            <section aria-labelledby="home-featured-heading">
-                <div class="flex items-end justify-between gap-4 mb-4">
+            <section aria-labelledby="home-featured-heading" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 sm:pt-16">
+                <div class="section-head">
                     <div>
-                        <h2 id="home-featured-heading" class="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900">Featured Products</h2>
-                        <p class="mt-0.5 text-xs sm:text-sm text-slate-500">Curated top-selling electronics, lifestyle & consumer favorites</p>
+                        <h2 id="home-featured-heading" class="section-title">Featured Products</h2>
+                        <p class="mt-1 text-sm text-ink-600">Picked by our team from verified sellers.</p>
                     </div>
-                    <a href="#all-products" class="shrink-0 text-xs sm:text-sm font-bold text-indigo-600 hover:text-indigo-800 transition">See all products &rarr;</a>
+                    <a href="#all-products" class="text-link text-sm shrink-0">All products</a>
                 </div>
 
-                <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                <div class="product-sheet grid-cols-2 lg:grid-cols-4">
                     @foreach ($featuredProducts as $item)
                         <x-storefront.product-card
                             :product="$item"
                             :wishlisted="in_array($item->id, $userWishlistIds)"
+                            :wholesale-view="$isWholesaleUser"
                             wire:key="featured-{{ $item->id }}"
                         />
                     @endforeach
@@ -249,21 +282,19 @@
             </section>
         @endif
 
-        <!-- ================= PROMOTIONAL STRIP BANNERS ================= -->
+        <!-- ================= PROMOTIONAL BANNERS ================= -->
         @if ($promoStripBanners->isNotEmpty())
-            <div class="grid grid-cols-1 md:grid-cols-{{ min(2, $promoStripBanners->count()) }} gap-4">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 sm:pt-16 grid grid-cols-1 md:grid-cols-{{ min(2, $promoStripBanners->count()) }} gap-4">
                 @foreach ($promoStripBanners as $banner)
-                    <a href="{{ $banner->link_url }}" class="group relative rounded-2xl overflow-hidden block border border-slate-200 shadow-xs hover:shadow-md transition">
-                        <img src="{{ $banner->desktop_image_src }}" alt="{{ $banner->title }}" class="w-full h-36 sm:h-44 object-cover group-hover:scale-102 transition duration-500">
-                        <div class="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-950/20 to-transparent flex flex-col justify-end p-4 text-white">
+                    <a href="{{ $banner->link_url }}" class="group relative block rounded-lg overflow-hidden bg-ink-950">
+                        <img src="{{ $banner->desktop_image_src }}" alt="{{ $banner->title }}" class="w-full h-44 sm:h-52 object-cover opacity-90 transition duration-700 ease-[var(--ease-out-quint)] group-hover:scale-[1.03] group-hover:opacity-100" loading="lazy">
+                        <div class="absolute left-0 bottom-0 m-3 px-4 py-3 rounded-md bg-ink-950/92 text-white max-w-[calc(100%-1.5rem)]">
                             @if ($banner->badge_text)
-                                <span class="inline-block text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-rose-600 text-white w-max mb-1">
-                                    {{ $banner->badge_text }}
-                                </span>
+                                <span class="stamp stamp-deal mb-1.5">{{ $banner->badge_text }}</span>
                             @endif
-                            <h3 class="text-sm sm:text-base font-extrabold">{{ $banner->title }}</h3>
+                            <h3 class="text-base font-extrabold leading-tight" style="font-stretch: 112%">{{ $banner->title }}</h3>
                             @if ($banner->subtitle)
-                                <p class="text-xs text-slate-200 line-clamp-1">{{ $banner->subtitle }}</p>
+                                <p class="text-[0.8125rem] text-ink-300 line-clamp-1">{{ $banner->subtitle }}</p>
                             @endif
                         </div>
                     </a>
@@ -271,45 +302,50 @@
             </div>
         @endif
 
-        <!-- ================= VERIFIED FACTORIES & DIRECT IMPORTERS ================= -->
+        <!-- ================= THE FACTORIES BEHIND THE PRODUCTS: a register, not a row of cards ================= -->
         @if ($featuredSellers->isNotEmpty())
-            <section aria-labelledby="home-factories-heading">
-                <div class="flex items-end justify-between gap-4 mb-4">
+            <section aria-labelledby="home-factories-heading" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 sm:pt-16">
+                <div class="section-head">
                     <div>
-                        <h2 id="home-factories-heading" class="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900">Verified Factories & Direct Importers</h2>
-                        <p class="mt-0.5 text-xs sm:text-sm text-slate-500">Vetted suppliers operating with verified Bangladeshi Trade Licenses & BIN certificates</p>
+                        <h2 id="home-factories-heading" class="section-title">Verified Factories &amp; Direct Importers</h2>
+                        <p class="mt-1 text-sm text-ink-600">Each one is checked against its Bangladeshi trade licence before it can sell.</p>
                     </div>
-                    <a href="{{ route('seller.register') }}" class="shrink-0 text-xs sm:text-sm font-bold text-indigo-600 hover:text-indigo-800 transition">Register as Manufacturer &rarr;</a>
+                    <a href="{{ route('seller.register') }}" class="text-link text-sm shrink-0 hidden sm:inline">Sell your products here</a>
                 </div>
 
-                <div class="grid grid-cols-1 sm:grid-cols-[repeat(auto-fit,minmax(15rem,1fr))] gap-3">
+                <ul class="grid grid-cols-1 md:grid-cols-2 border-t border-ink-200 md:gap-x-10">
                     @foreach ($featuredSellers as $sellerProfile)
-                        <a href="{{ route('store.show', $sellerProfile->store_slug) }}" class="group flex items-center gap-3 p-4 rounded-2xl bg-white border border-slate-200 transition hover:border-indigo-400 hover:shadow-md hover:shadow-slate-900/5 focus-visible:outline-2 focus-visible:outline-indigo-500">
-                            <span class="grid place-items-center w-11 h-11 shrink-0 rounded-xl bg-slate-900 text-white text-base font-black uppercase" aria-hidden="true">
-                                {{ mb_substr($sellerProfile->store_name, 0, 1) }}
-                            </span>
-                            <span class="min-w-0 flex-1">
-                                <span class="flex items-center gap-1.5 min-w-0">
-                                    <span class="text-sm font-bold text-slate-900 group-hover:text-indigo-600 truncate">{{ $sellerProfile->store_name }}</span>
-                                    <svg class="w-4 h-4 shrink-0 text-emerald-600" fill="currentColor" viewBox="0 0 20 20" role="img" aria-label="Verified"><path fill-rule="evenodd" d="M6.267 3.455a3.066 3.066 0 001.745-.723 3.066 3.066 0 013.976 0 3.066 3.066 0 001.745.723 3.066 3.066 0 012.812 2.812c.051.643.304 1.254.723 1.745a3.066 3.066 0 010 3.976 3.066 3.066 0 00-.723 1.745 3.066 3.066 0 01-2.812 2.812 3.066 3.066 0 00-1.745.723 3.066 3.066 0 01-3.976 0 3.066 3.066 0 00-1.745-.723 3.066 3.066 0 01-2.812-2.812zm7.44 5.252a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>
+                        <li class="border-b border-ink-200">
+                            <a href="{{ route('store.show', $sellerProfile->store_slug) }}" class="group flex items-center gap-4 py-4 -mx-2 px-2 rounded-md hover:bg-white transition-colors">
+                                <span class="relative grid place-items-center w-12 h-12 shrink-0 rounded-full bg-brand-800 text-white overflow-hidden" aria-hidden="true">
+                                    <span class="guilloche absolute inset-[-40%] text-brand-600"></span>
+                                    <span class="relative text-lg font-extrabold uppercase" style="font-stretch: 125%">{{ mb_substr($sellerProfile->store_name, 0, 1) }}</span>
                                 </span>
-                                <span class="block mt-0.5 text-xs text-slate-500">
-                                    {{ $sellerProfile->products_count }} {{ str('product')->plural($sellerProfile->products_count) }}
-                                    @if ($sellerProfile->trade_license_number)
-                                        <span class="text-slate-300" aria-hidden="true">·</span>
-                                        <span class="tabular-nums">Lic. {{ $sellerProfile->trade_license_number }}</span>
-                                    @endif
+                                <span class="min-w-0 flex-1">
+                                    <span class="flex items-center gap-2 min-w-0">
+                                        <span class="text-[0.9375rem] font-bold text-ink-950 truncate group-hover:underline decoration-ink-300">{{ $sellerProfile->store_name }}</span>
+                                        <span class="seal shrink-0">
+                                            <svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.7 5.3a1 1 0 010 1.4l-8 8a1 1 0 01-1.4 0l-4-4a1 1 0 011.4-1.4L8 12.58l7.3-7.3a1 1 0 011.4 0z" clip-rule="evenodd"/></svg>
+                                            Verified
+                                        </span>
+                                    </span>
+                                    <span class="mt-1 flex flex-wrap gap-x-3 lot-line">
+                                        <span>{{ $sellerProfile->products_count }} {{ str('product')->plural($sellerProfile->products_count) }}</span>
+                                        @if ($sellerProfile->trade_license_number)
+                                            <span>Licence {{ $sellerProfile->trade_license_number }}</span>
+                                        @endif
+                                    </span>
                                 </span>
-                            </span>
-                            <svg class="w-4 h-4 shrink-0 text-slate-300 group-hover:text-indigo-600 transition" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
-                        </a>
+                                <svg class="w-5 h-5 shrink-0 text-ink-400 transition-transform group-hover:translate-x-0.5 group-hover:text-ink-900" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+                            </a>
+                        </li>
                     @endforeach
-                </div>
+                </ul>
             </section>
         @endif
     @endif
 
-    <!-- ================= FULL CATALOG & FILTERING EXPLORER ================= -->
+    <!-- ================= FULL CATALOG & FILTERING ================= -->
     @php
         $activeFilterCount = (int) ! is_null($selectedCategoryId)
             + (int) ! is_null($selectedBrandId)
@@ -325,19 +361,36 @@
         $activeCatParent = $activeCat && $activeCat->parent_id ? $categories->firstWhere('id', $activeCat->parent_id) : null;
         $subcategoryRail = $activeCatParent?->children ?? $activeCat?->children ?? collect();
         $activeBrand = $selectedBrandId ? $brands->firstWhere('id', $selectedBrandId) : null;
+        $catalogLoadingTargets = 'sort,offerId,selectedCategoryId,selectedBrandId,channelFilter,minPrice,maxPrice,onlyFlashSale,inStockOnly,verifiedSupplierOnly,selectCategory,selectBrand,resetFilters,search,gotoPage,nextPage,previousPage';
     @endphp
 
     <section
         id="all-products"
         aria-labelledby="all-products-heading"
-        class="scroll-mt-28"
+        class="scroll-mt-32 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 {{ $isFiltering ? 'pt-6 sm:pt-8' : 'pt-12 sm:pt-16' }}"
         x-data="{ filtersOpen: false, catQuery: '', brandQuery: '' }"
         @keydown.escape.window="filtersOpen = false"
     >
+        @if ($isFiltering)
+            <nav aria-label="Breadcrumb" class="mb-3 text-[0.8125rem] text-ink-600">
+                <ol class="flex flex-wrap items-center gap-1.5">
+                    <li><a href="{{ route('catalog.index') }}" class="hover:text-ink-950 hover:underline">Home</a></li>
+                    @if ($activeCatParent)
+                        <li aria-hidden="true" class="text-ink-400">/</li>
+                        <li><button type="button" wire:click="$set('selectedCategoryId', {{ $activeCatParent->id }})" class="hover:text-ink-950 hover:underline cursor-pointer">{{ $activeCatParent->name }}</button></li>
+                    @endif
+                    <li aria-hidden="true" class="text-ink-400">/</li>
+                    <li aria-current="page" class="font-semibold text-ink-900 truncate max-w-[16rem]">
+                        @if ($search) Search @elseif ($selectedOffer) Mix &amp; Match @elseif ($activeCat) {{ $activeCat->name }} @else Products @endif
+                    </li>
+                </ol>
+            </nav>
+        @endif
+
         <!-- Heading & toolbar -->
-        <div class="flex flex-wrap items-end justify-between gap-x-4 gap-y-3 mb-4">
+        <div class="section-head flex-wrap">
             <div class="min-w-0">
-                <h2 id="all-products-heading" class="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900">
+                <h2 id="all-products-heading" class="section-title">
                     @if ($search)
                         Results for &ldquo;{{ $search }}&rdquo;
                     @elseif ($selectedOffer)
@@ -348,8 +401,8 @@
                         {{ $isFiltering ? 'Search results' : 'All products' }}
                     @endif
                 </h2>
-                <p class="mt-0.5 text-xs sm:text-sm text-slate-500">
-                    <span class="tabular-nums font-semibold text-slate-700">{{ number_format($products->total()) }}</span>
+                <p class="mt-1 text-sm text-ink-600">
+                    <span class="tabular-nums font-bold text-ink-900">{{ number_format($products->total()) }}</span>
                     {{ str('product')->plural($products->total()) }} available
                 </p>
             </div>
@@ -358,41 +411,45 @@
                 <button
                     type="button"
                     @click="filtersOpen = true"
-                    class="inline-flex items-center gap-2 h-10 px-3.5 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-800 hover:border-slate-300 hover:bg-slate-50 transition cursor-pointer focus-visible:outline-2 focus-visible:outline-indigo-500"
+                    class="btn btn-outline"
                     aria-haspopup="dialog"
                     :aria-expanded="filtersOpen"
                 >
-                    <svg class="w-4 h-4 text-slate-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M7 12h10M10 18h4"/></svg>
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M7 12h10M10 18h4"/></svg>
                     <span>Filters</span>
                     @if ($activeFilterCount > 0)
-                        <span class="grid place-items-center min-w-5 h-5 px-1 rounded-full bg-indigo-600 text-white text-[11px] font-bold tabular-nums">{{ $activeFilterCount }}</span>
+                        <span class="grid place-items-center min-w-5 h-5 px-1 rounded-full bg-brand-800 text-white text-[11px] font-bold tabular-nums">{{ $activeFilterCount }}</span>
                     @endif
                 </button>
 
                 <label for="catalog-sort" class="sr-only">Sort products</label>
-                <select
-                    id="catalog-sort"
-                    wire:model.live="sort"
-                    class="h-10 pl-3 pr-9 text-sm font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl hover:border-slate-300 focus:ring-indigo-500 focus:border-indigo-500 cursor-pointer"
-                >
-                    <option value="newest">Newest first</option>
-                    <option value="popularity">Most popular</option>
-                    <option value="price_asc">Price: low to high</option>
-                    <option value="price_desc">Price: high to low</option>
-                    <option value="discount">Biggest discount</option>
-                </select>
+                <div class="relative">
+                    <select
+                        id="catalog-sort"
+                        wire:model.live="sort"
+                        class="appearance-none h-11 pl-3.5 pr-10 text-sm font-semibold text-ink-900 bg-white border rounded-lg hover:border-ink-900 cursor-pointer"
+                    >
+                        <option value="newest">Newest first</option>
+                        <option value="popularity">Most popular</option>
+                        <option value="price_asc">Price: low to high</option>
+                        <option value="price_desc">Price: high to low</option>
+                        <option value="discount">Biggest discount</option>
+                    </select>
+                    <svg class="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-600 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+                </div>
             </div>
         </div>
 
         <!-- Sub-categories of the chosen category: one tap to narrow down -->
         @if ($subcategoryRail->isNotEmpty())
-            <div class="-mx-4 px-4 sm:mx-0 sm:px-0 mb-4 flex gap-2 overflow-x-auto no-scrollbar" role="list" aria-label="Sub-categories">
-                @php $railParent = $activeCatParent ?? $activeCat; @endphp
+            @php $railParent = $activeCatParent ?? $activeCat; @endphp
+            <div class="cell-strip mb-5 border-y border-ink-200 bg-white -mx-4 sm:mx-0" role="list" aria-label="Sub-categories">
                 <button
                     type="button"
                     role="listitem"
                     wire:click="$set('selectedCategoryId', {{ $railParent->id }})"
-                    class="shrink-0 h-9 px-3.5 rounded-full text-xs font-semibold border transition cursor-pointer {{ $selectedCategoryId === $railParent->id ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-400' }}"
+                    class="cell cursor-pointer {{ $selectedCategoryId === $railParent->id ? 'is-active' : '' }}"
+                    @if ($selectedCategoryId === $railParent->id) aria-current="true" @endif
                 >
                     All {{ $railParent->name }}
                 </button>
@@ -401,8 +458,8 @@
                         type="button"
                         role="listitem"
                         wire:click="$set('selectedCategoryId', {{ $sub->id }})"
-                        @if ($selectedCategoryId === $sub->id) x-init="$el.parentElement.scrollLeft = $el.offsetLeft - $el.parentElement.offsetLeft - 16" @endif
-                        class="shrink-0 h-9 px-3.5 rounded-full text-xs font-semibold border transition cursor-pointer {{ $selectedCategoryId === $sub->id ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-400' }}"
+                        @if ($selectedCategoryId === $sub->id) x-init="$el.parentElement.scrollLeft = $el.offsetLeft - $el.parentElement.offsetLeft - 16" aria-current="true" @endif
+                        class="cell cursor-pointer {{ $selectedCategoryId === $sub->id ? 'is-active' : '' }}"
                     >
                         {{ $sub->name }}
                     </button>
@@ -412,11 +469,11 @@
 
         <!-- Mix & Match offers in the chosen category: one line per seller offer -->
         @if ($categoryOffers->isNotEmpty())
-            <div class="mb-4 p-3 sm:p-4 rounded-2xl bg-indigo-50/60 border border-indigo-100 space-y-1.5" role="note" aria-label="Mix & Match offers">
+            <div class="mb-5 px-4 py-3 rounded-lg bg-brand-50 ring-1 ring-brand-100 space-y-2" role="note" aria-label="Mix & Match offers">
                 @foreach ($categoryOffers as $categoryOffer)
                     @php $firstTier = $categoryOffer->tiers->first(); @endphp
-                    <a href="{{ route('catalog.index', ['offer' => $categoryOffer->id]) }}" wire:key="category-offer-{{ $categoryOffer->id }}" class="flex items-start gap-2 text-xs sm:text-sm font-semibold text-indigo-900 hover:text-indigo-600 transition">
-                        <span class="shrink-0 mt-px px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold">Mix &amp; Match</span>
+                    <a href="{{ route('catalog.index', ['offer' => $categoryOffer->id]) }}" wire:key="category-offer-{{ $categoryOffer->id }}" class="flex items-start gap-2.5 text-sm font-semibold text-brand-900 hover:underline">
+                        <span class="stamp stamp-brand shrink-0">Mix &amp; Match</span>
                         <span>{{ $categoryOffer->seller?->sellerProfile?->store_name ?? $categoryOffer->seller?->name }}: mix any eligible {{ $categoryOffer->category?->name }} products — {{ $firstTier->min_quantity }}+ get {{ \App\Services\Promotions\MixMatchPricing::formatPercent($firstTier->discount_percent) }}% off</span>
                     </a>
                 @endforeach
@@ -431,37 +488,38 @@
                     ? ($selectedOfferGroup['next_min_quantity'] ? min(100, (int) round(100 * $selectedOfferGroup['quantity'] / $selectedOfferGroup['next_min_quantity'])) : 100)
                     : 0;
             @endphp
-            <div class="mb-6 p-4 sm:p-5 rounded-2xl bg-indigo-50/70 border border-indigo-100 space-y-3">
+            <div class="mb-6 p-4 sm:p-5 rounded-lg bg-white ring-1 ring-ink-200 space-y-4">
                 <div class="flex flex-wrap items-start justify-between gap-3">
                     <div class="min-w-0">
                         <div class="flex flex-wrap items-center gap-2">
-                            <span class="px-2 py-0.5 rounded bg-indigo-600 text-white text-[11px] font-bold">Mix &amp; Match</span>
-                            <h2 class="text-base font-bold text-slate-900">{{ $selectedOffer->name }}</h2>
-                            <span class="text-xs font-medium text-slate-500">by {{ $selectedOffer->seller?->sellerProfile?->store_name ?? $selectedOffer->seller?->name }}</span>
+                            <span class="stamp stamp-brand">Mix &amp; Match</span>
+                            <h2 class="text-base font-bold text-ink-950">{{ $selectedOffer->name }}</h2>
+                            <span class="text-[0.8125rem] text-ink-600">by {{ $selectedOffer->seller?->sellerProfile?->store_name ?? $selectedOffer->seller?->name }}</span>
                         </div>
                         @if (filled($selectedOffer->description))
-                            <p class="mt-1 text-xs text-slate-600">{{ $selectedOffer->description }}</p>
+                            <p class="mt-1.5 text-sm text-ink-700">{{ $selectedOffer->description }}</p>
                         @else
-                            <p class="mt-1 text-xs text-slate-600">Mix any of the products below in your cart to unlock these discounts together.</p>
+                            <p class="mt-1.5 text-sm text-ink-700">Mix any of the products below in your cart to unlock these discounts together.</p>
                         @endif
                     </div>
 
-                    <div class="flex flex-wrap items-center gap-1.5">
+                    <ol class="flex flex-wrap items-stretch border-l border-ink-200" aria-label="Discount steps">
                         @foreach ($selectedOffer->tiers as $offerTier)
-                            <span class="px-2.5 py-1 rounded-lg bg-white border border-indigo-100 text-xs font-bold text-indigo-900 tabular-nums">
+                            @php $offerTierReached = $selectedOfferGroup && $selectedOfferGroup['quantity'] >= $offerTier->min_quantity; @endphp
+                            <li class="px-3 py-1.5 border-y border-r text-xs font-bold tabular-nums {{ $offerTierReached ? 'bg-brand-800 text-white border-brand-800' : 'bg-white text-ink-900 border-ink-200' }}">
                                 {{ $offerTier->min_quantity }}+ pcs: {{ \App\Services\Promotions\MixMatchPricing::formatPercent($offerTier->discount_percent) }}% off
-                            </span>
+                            </li>
                         @endforeach
-                    </div>
+                    </ol>
                 </div>
 
                 @if ($selectedOfferGroup)
-                    <div class="pt-2 border-t border-indigo-100 flex flex-wrap items-center justify-between gap-3">
+                    <div class="pt-3 border-t border-ink-100 flex flex-wrap items-center justify-between gap-3">
                         <div class="flex-1 min-w-[220px] space-y-1.5">
-                            <div class="w-full bg-white rounded-full h-2 overflow-hidden">
-                                <div class="h-2 rounded-full transition-all duration-500 {{ $selectedOfferGroup['next_min_quantity'] ? 'bg-indigo-600' : 'bg-emerald-500' }}" style="width: {{ $selectedOfferProgress }}%"></div>
+                            <div class="w-full bg-ink-100 rounded-full h-1.5 overflow-hidden">
+                                <div class="h-1.5 rounded-full transition-all duration-500 {{ $selectedOfferGroup['next_min_quantity'] ? 'bg-brand-700' : 'bg-emerald-600' }}" style="width: {{ $selectedOfferProgress }}%"></div>
                             </div>
-                            <p class="text-xs font-semibold {{ $selectedOfferGroup['next_min_quantity'] ? 'text-indigo-900' : 'text-emerald-700' }} tabular-nums">
+                            <p class="text-[0.8125rem] font-semibold {{ $selectedOfferGroup['next_min_quantity'] ? 'text-ink-900' : 'text-emerald-800' }} tabular-nums">
                                 @if ($selectedOfferGroup['next_min_quantity'])
                                     In cart: {{ $selectedOfferGroup['quantity'] }} pcs · Add {{ $selectedOfferGroup['units_to_next'] }} more to get {{ \App\Services\Promotions\MixMatchPricing::formatPercent($selectedOfferGroup['next_percent']) }}% off
                                 @else
@@ -469,9 +527,7 @@
                                 @endif
                             </p>
                         </div>
-                        <a href="{{ route('cart.index') }}" class="shrink-0 px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 transition">
-                            View cart &rarr;
-                        </a>
+                        <a href="{{ route('cart.index') }}" class="btn btn-sm btn-primary shrink-0">View cart</a>
                     </div>
                 @endif
             </div>
@@ -479,7 +535,8 @@
 
         <!-- Active filters: each one removable on its own -->
         @if ($isFiltering)
-            <div class="mb-5 flex flex-wrap items-center gap-2 text-xs">
+            <div class="mb-5 flex flex-wrap items-center gap-2 text-[0.8125rem]">
+                <span class="text-ink-600 mr-0.5">Showing:</span>
                 @if ($selectedOffer)
                     <x-storefront.filter-chip wire:click="$set('offerId', null)">Mix &amp; Match: {{ $selectedOffer->name }}</x-storefront.filter-chip>
                 @endif
@@ -507,7 +564,7 @@
                 @if ($verifiedSupplierOnly)
                     <x-storefront.filter-chip wire:click="$set('verifiedSupplierOnly', false)">Verified Suppliers</x-storefront.filter-chip>
                 @endif
-                <button type="button" wire:click="resetFilters" class="h-8 px-2 font-semibold text-slate-500 hover:text-rose-600 underline underline-offset-4 cursor-pointer">
+                <button type="button" wire:click="resetFilters" class="h-9 px-2 font-semibold text-ink-700 hover:text-ink-950 underline underline-offset-4 cursor-pointer">
                     Clear all
                 </button>
             </div>
@@ -515,29 +572,39 @@
 
         <!-- Product grid -->
         @if ($products->isEmpty())
-            <div class="py-16 px-6 text-center rounded-3xl bg-white border border-slate-200">
-                <div class="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 grid place-items-center mx-auto">
-                    <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z"/></svg>
+            <div class="relative overflow-hidden py-16 px-6 text-center rounded-lg bg-white ring-1 ring-ink-200">
+                <div class="guilloche absolute left-1/2 -translate-x-1/2 -top-40 w-[28rem] h-[28rem] text-ink-100 pointer-events-none" aria-hidden="true"></div>
+                <div class="relative">
+                    <h3 class="text-lg font-extrabold text-ink-950" style="font-stretch: 112%">No products match your criteria</h3>
+                    <p class="mt-2 text-sm text-ink-600 max-w-sm mx-auto">Try a shorter search, a wider price range, or remove a filter.</p>
+                    <div class="mt-6 flex flex-wrap justify-center gap-2">
+                        <button type="button" wire:click="resetFilters" class="btn btn-primary">Reset All Filters</button>
+                        <a href="{{ route('catalog.index') }}" class="btn btn-outline">Back to the home page</a>
+                    </div>
                 </div>
-                <h3 class="mt-4 text-base font-bold text-slate-900">No products match your criteria</h3>
-                <p class="mt-1 text-sm text-slate-500 max-w-sm mx-auto">Try a shorter search, a wider price range, or remove a filter.</p>
-                <button
-                    type="button"
-                    wire:click="resetFilters"
-                    class="mt-5 h-10 px-5 rounded-xl bg-slate-900 hover:bg-indigo-600 text-white font-bold text-sm transition cursor-pointer"
-                >
-                    Reset All Filters
-                </button>
             </div>
         @else
-            <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4" wire:loading.class="opacity-60" wire:target="sort,offerId,selectedCategoryId,selectedBrandId,channelFilter,minPrice,maxPrice,onlyFlashSale,inStockOnly,verifiedSupplierOnly,selectCategory,selectBrand,resetFilters,search,gotoPage,nextPage,previousPage">
-                @foreach ($products as $item)
-                    <x-storefront.product-card
-                        :product="$item"
-                        :wishlisted="in_array($item->id, $userWishlistIds)"
-                        wire:key="catalog-{{ $item->id }}"
-                    />
-                @endforeach
+            <div class="relative">
+                <div
+                    class="product-sheet grid-cols-2 md:grid-cols-3 lg:grid-cols-4 transition-opacity duration-200"
+                    wire:loading.class="opacity-50 pointer-events-none"
+                    wire:target="{{ $catalogLoadingTargets }}"
+                >
+                    @foreach ($products as $item)
+                        <x-storefront.product-card
+                            :product="$item"
+                            :wishlisted="in_array($item->id, $userWishlistIds)"
+                            :wholesale-view="$isWholesaleUser"
+                            wire:key="catalog-{{ $item->id }}"
+                        />
+                    @endforeach
+                </div>
+                <div wire:loading.flex wire:target="{{ $catalogLoadingTargets }}" class="absolute inset-x-0 top-24 justify-center pointer-events-none">
+                    <span class="inline-flex items-center gap-2 h-10 px-4 rounded-full bg-ink-950 text-white text-[0.8125rem] font-semibold shadow-lg">
+                        <span class="w-4 h-4 rounded-full border-2 border-white/30 border-t-white animate-spin" aria-hidden="true"></span>
+                        Updating products
+                    </span>
+                </div>
             </div>
 
             <div class="mt-8">
@@ -551,7 +618,7 @@
                 x-show="filtersOpen"
                 x-transition.opacity.duration.200ms
                 @click="filtersOpen = false"
-                class="absolute inset-0 bg-slate-950/40"
+                class="absolute inset-0 bg-ink-950/45"
             ></div>
 
             <div
@@ -563,27 +630,27 @@
                 x-transition:leave="transition ease-in duration-200"
                 x-transition:leave-start="translate-y-0 sm:translate-x-0"
                 x-transition:leave-end="translate-y-full sm:translate-y-0 sm:translate-x-full"
-                class="absolute inset-x-0 bottom-0 max-h-[88dvh] rounded-t-3xl sm:inset-y-0 sm:left-auto sm:right-0 sm:max-h-none sm:w-full sm:max-w-sm sm:rounded-none bg-white shadow-2xl flex flex-col"
+                class="absolute inset-x-0 bottom-0 max-h-[88dvh] rounded-t-xl sm:inset-y-0 sm:left-auto sm:right-0 sm:max-h-none sm:w-full sm:max-w-sm sm:rounded-none bg-white shadow-2xl flex flex-col"
             >
-                <div class="flex items-center justify-between px-5 py-4 border-b border-slate-100">
-                    <h2 id="filters-heading" class="text-base font-extrabold text-slate-900">Filters</h2>
-                    <button type="button" @click="filtersOpen = false" class="grid place-items-center w-9 h-9 rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer" aria-label="Close filters">
+                <div class="sm:hidden mx-auto mt-2 w-10 h-1 rounded-full bg-ink-300" aria-hidden="true"></div>
+                <div class="flex items-center justify-between px-5 py-4 border-b border-ink-200">
+                    <h2 id="filters-heading" class="text-lg font-extrabold text-ink-950" style="font-stretch: 115%">Filters</h2>
+                    <button type="button" @click="filtersOpen = false" class="grid place-items-center w-10 h-10 rounded-md text-ink-700 hover:bg-ink-100 hover:text-ink-950 cursor-pointer" aria-label="Close filters">
                         <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
                     </button>
                 </div>
 
-                <div class="flex-1 overflow-y-auto overscroll-contain px-5 py-5 space-y-7">
-                    <!-- Category (searchable) -->
-                    <fieldset>
-                        <legend class="text-sm font-bold text-slate-900">Category</legend>
+                <div class="flex-1 overflow-y-auto overscroll-contain px-5 divide-y divide-ink-100">
+                    <fieldset class="py-5">
+                        <legend class="text-sm font-bold text-ink-950">Category</legend>
                         <label for="filter-category-search" class="sr-only">Find a category</label>
-                        <div class="relative mt-2.5">
-                            <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z"/></svg>
-                            <input id="filter-category-search" type="search" x-model="catQuery" placeholder="Find a category" autocomplete="off" class="w-full h-10 pl-9 pr-3 text-sm rounded-xl border border-slate-200 placeholder:text-slate-400 focus:ring-indigo-500 focus:border-indigo-500"/>
+                        <div class="relative mt-3">
+                            <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-500 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z"/></svg>
+                            <input id="filter-category-search" type="search" x-model="catQuery" placeholder="Find a category" autocomplete="off" class="w-full h-11 pl-9 pr-3 text-sm rounded-md border"/>
                         </div>
                         <ul class="mt-2 max-h-56 overflow-y-auto -mx-1 px-1 space-y-0.5 text-sm">
                             <li x-show="!catQuery">
-                                <button type="button" wire:click="$set('selectedCategoryId', null)" class="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-left transition cursor-pointer {{ is_null($selectedCategoryId) ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-700 hover:bg-slate-50' }}">
+                                <button type="button" wire:click="$set('selectedCategoryId', null)" class="w-full flex items-center justify-between gap-2 min-h-10 px-3 rounded-md text-left transition-colors cursor-pointer {{ is_null($selectedCategoryId) ? 'bg-brand-50 text-brand-900 font-semibold' : 'text-ink-800 hover:bg-ink-50' }}">
                                     All Categories
                                 </button>
                             </li>
@@ -594,7 +661,8 @@
                                         <button
                                             type="button"
                                             wire:click="$set('selectedCategoryId', {{ $option->id }})"
-                                            class="w-full flex items-center justify-between gap-2 py-2 pr-3 rounded-lg text-left transition cursor-pointer {{ $isChild ? 'pl-7 text-[13px]' : 'pl-3' }} {{ $selectedCategoryId === $option->id ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-700 hover:bg-slate-50' }}"
+                                            class="w-full flex items-center justify-between gap-2 min-h-10 pr-3 rounded-md text-left transition-colors cursor-pointer {{ $isChild ? 'pl-7 text-[0.8125rem]' : 'pl-3 font-semibold' }} {{ $selectedCategoryId === $option->id ? 'bg-brand-50 text-brand-900 font-semibold' : 'text-ink-800 hover:bg-ink-50' }}"
+                                            aria-pressed="{{ $selectedCategoryId === $option->id ? 'true' : 'false' }}"
                                         >
                                             <span class="truncate">{{ $option->name }}</span>
                                             @if ($selectedCategoryId === $option->id)
@@ -607,14 +675,13 @@
                         </ul>
                     </fieldset>
 
-                    <!-- Brand (searchable) -->
                     @if ($brands->isNotEmpty())
-                        <fieldset>
-                            <legend class="text-sm font-bold text-slate-900">Brand</legend>
+                        <fieldset class="py-5">
+                            <legend class="text-sm font-bold text-ink-950">Brand</legend>
                             <label for="filter-brand-search" class="sr-only">Find a brand</label>
-                            <div class="relative mt-2.5">
-                                <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z"/></svg>
-                                <input id="filter-brand-search" type="search" x-model="brandQuery" placeholder="Find a brand" autocomplete="off" class="w-full h-10 pl-9 pr-3 text-sm rounded-xl border border-slate-200 placeholder:text-slate-400 focus:ring-indigo-500 focus:border-indigo-500"/>
+                            <div class="relative mt-3">
+                                <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-500 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z"/></svg>
+                                <input id="filter-brand-search" type="search" x-model="brandQuery" placeholder="Find a brand" autocomplete="off" class="w-full h-11 pl-9 pr-3 text-sm rounded-md border"/>
                             </div>
                             <ul class="mt-2 max-h-48 overflow-y-auto -mx-1 px-1 space-y-0.5 text-sm">
                                 @foreach ($brands as $b)
@@ -622,7 +689,7 @@
                                         <button
                                             type="button"
                                             wire:click="selectBrand({{ $b->id }})"
-                                            class="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-left transition cursor-pointer {{ $selectedBrandId === $b->id ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-700 hover:bg-slate-50' }}"
+                                            class="w-full flex items-center justify-between gap-2 min-h-10 px-3 rounded-md text-left transition-colors cursor-pointer {{ $selectedBrandId === $b->id ? 'bg-brand-50 text-brand-900 font-semibold' : 'text-ink-800 hover:bg-ink-50' }}"
                                             aria-pressed="{{ $selectedBrandId === $b->id ? 'true' : 'false' }}"
                                         >
                                             <span class="truncate">{{ $b->name }}</span>
@@ -636,30 +703,28 @@
                         </fieldset>
                     @endif
 
-                    <!-- Price -->
-                    <fieldset>
-                        <legend class="text-sm font-bold text-slate-900">Price (৳)</legend>
-                        <div class="mt-2.5 grid grid-cols-2 gap-3">
+                    <fieldset class="py-5">
+                        <legend class="text-sm font-bold text-ink-950">Price (৳)</legend>
+                        <div class="mt-3 grid grid-cols-2 gap-3">
                             <div>
-                                <label for="filter-min-price" class="block text-xs font-medium text-slate-500 mb-1">Min</label>
-                                <input id="filter-min-price" type="number" min="0" inputmode="numeric" placeholder="0" wire:model.blur="minPrice" class="w-full h-10 px-3 text-sm rounded-xl border border-slate-200 tabular-nums focus:ring-indigo-500 focus:border-indigo-500"/>
+                                <label for="filter-min-price" class="block text-xs font-semibold text-ink-600 mb-1">Min</label>
+                                <input id="filter-min-price" type="number" min="0" inputmode="numeric" placeholder="0" wire:model.blur="minPrice" class="w-full h-11 px-3 text-sm rounded-md border tabular-nums"/>
                             </div>
                             <div>
-                                <label for="filter-max-price" class="block text-xs font-medium text-slate-500 mb-1">Max</label>
-                                <input id="filter-max-price" type="number" min="0" inputmode="numeric" placeholder="Any" wire:model.blur="maxPrice" class="w-full h-10 px-3 text-sm rounded-xl border border-slate-200 tabular-nums focus:ring-indigo-500 focus:border-indigo-500"/>
+                                <label for="filter-max-price" class="block text-xs font-semibold text-ink-600 mb-1">Max</label>
+                                <input id="filter-max-price" type="number" min="0" inputmode="numeric" placeholder="Any" wire:model.blur="maxPrice" class="w-full h-11 px-3 text-sm rounded-md border tabular-nums"/>
                             </div>
                         </div>
                     </fieldset>
 
-                    <!-- Buying type -->
-                    <fieldset>
-                        <legend class="text-sm font-bold text-slate-900">Buying for</legend>
-                        <div class="mt-2.5 grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 text-xs font-semibold">
+                    <fieldset class="py-5">
+                        <legend class="text-sm font-bold text-ink-950">Buying for</legend>
+                        <div class="mt-3 grid grid-cols-3 border border-ink-300 rounded-md overflow-hidden text-[0.8125rem] font-semibold">
                             @foreach (['all' => 'Everything', 'retail' => 'Retail', 'wholesale' => 'Wholesale'] as $channelValue => $channelLabel)
                                 <button
                                     type="button"
                                     wire:click="$set('channelFilter', '{{ $channelValue }}')"
-                                    class="h-9 rounded-lg transition cursor-pointer {{ $channelFilter === $channelValue ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900' }}"
+                                    class="h-10 transition-colors cursor-pointer {{ ! $loop->last ? 'border-r border-ink-300' : '' }} {{ $channelFilter === $channelValue ? 'bg-brand-800 text-white' : 'bg-white text-ink-800 hover:bg-ink-50' }}"
                                     aria-pressed="{{ $channelFilter === $channelValue ? 'true' : 'false' }}"
                                 >
                                     {{ $channelLabel }}
@@ -668,29 +733,28 @@
                         </div>
                     </fieldset>
 
-                    <!-- Deals & availability -->
-                    <fieldset>
-                        <legend class="text-sm font-bold text-slate-900">Deals &amp; availability</legend>
-                        <div class="mt-2.5 space-y-1">
+                    <fieldset class="py-5">
+                        <legend class="text-sm font-bold text-ink-950">Deals &amp; availability</legend>
+                        <div class="mt-2">
                             @foreach ([
                                 'onlyFlashSale' => 'Flash Sale Deals',
                                 'inStockOnly' => 'In Stock Only',
                                 'verifiedSupplierOnly' => 'Verified Suppliers Only',
                             ] as $toggleProperty => $toggleLabel)
-                                <label class="flex items-center justify-between gap-3 py-2 cursor-pointer text-sm text-slate-700">
+                                <label class="flex items-center justify-between gap-3 min-h-11 cursor-pointer text-sm text-ink-800">
                                     <span>{{ $toggleLabel }}</span>
-                                    <input type="checkbox" wire:model.live="{{ $toggleProperty }}" class="w-5 h-5 rounded-md border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"/>
+                                    <input type="checkbox" wire:model.live="{{ $toggleProperty }}" class="w-5 h-5 rounded border-ink-400 cursor-pointer"/>
                                 </label>
                             @endforeach
                         </div>
                     </fieldset>
                 </div>
 
-                <div class="flex items-center gap-3 px-5 py-4 border-t border-slate-100 bg-white">
-                    <button type="button" wire:click="resetFilters" class="h-11 px-4 rounded-xl text-sm font-semibold text-slate-700 hover:bg-slate-100 transition cursor-pointer">
+                <div class="flex items-center gap-3 px-5 py-4 border-t border-ink-200 bg-white pb-[max(1rem,env(safe-area-inset-bottom))]">
+                    <button type="button" wire:click="resetFilters" class="btn btn-quiet">
                         Clear all
                     </button>
-                    <button type="button" @click="filtersOpen = false; $nextTick(() => document.getElementById('all-products')?.scrollIntoView({ behavior: 'smooth' }))" class="flex-1 h-11 rounded-xl bg-slate-900 hover:bg-indigo-600 text-white text-sm font-bold transition cursor-pointer">
+                    <button type="button" @click="filtersOpen = false; $nextTick(() => document.getElementById('all-products')?.scrollIntoView({ behavior: 'smooth' }))" class="btn btn-primary flex-1">
                         Show {{ number_format($products->total()) }} {{ str('product')->plural($products->total()) }}
                     </button>
                 </div>
@@ -698,136 +762,114 @@
         </div>
     </section>
 
-    <!-- ================= QUICK VIEW MODAL ================= -->
+    <!-- ================= QUICK VIEW ================= -->
     @if ($showQuickView && $quickViewProduct)
-        <div class="fixed inset-0 z-50 overflow-y-auto bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4">
-            <div 
-                class="bg-white rounded-3xl max-w-4xl w-full p-6 sm:p-8 shadow-2xl border border-slate-200 relative animate-in fade-in duration-200 my-8"
-                @click.away="$wire.closeQuickView()"
+        <div
+            class="fixed inset-0 z-50 overflow-y-auto bg-ink-950/60 flex items-end sm:items-center justify-center sm:p-4"
+            x-data
+            x-trap.noscroll="true"
+            @keydown.escape.window="$wire.closeQuickView()"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="quick-view-title"
+        >
+            <div
+                class="bg-white w-full max-w-4xl rounded-t-xl sm:rounded-xl p-5 sm:p-8 shadow-2xl relative sm:my-8 max-h-[92dvh] overflow-y-auto"
+                @click.outside="$wire.closeQuickView()"
             >
-                <!-- Close Button -->
                 <button
                     type="button"
                     wire:click="closeQuickView"
-                    class="absolute top-5 right-5 p-2 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition z-10 cursor-pointer"
-                    title="Close"
+                    class="absolute top-3 right-3 grid place-items-center w-10 h-10 rounded-md text-ink-700 hover:text-ink-950 hover:bg-ink-100 transition z-10 cursor-pointer"
+                    aria-label="Close"
                 >
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
                 </button>
 
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-8 items-start">
-                    <!-- Left: Product Image Gallery -->
-                    <div class="space-y-4">
-                        <div class="relative aspect-4/3 sm:aspect-square bg-slate-100 rounded-2xl overflow-hidden border border-slate-200">
-                            <img 
-                                src="{{ $quickViewActiveImageUrl }}" 
-                                alt="{{ $quickViewProduct->title }}" 
-                                class="w-full h-full object-cover transition duration-300"
-                            />
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8 items-start">
+                    <div class="space-y-3">
+                        <div class="relative aspect-square bg-ink-50 rounded-lg overflow-hidden">
+                            <img src="{{ $quickViewActiveImageUrl }}" alt="{{ $quickViewProduct->title }}" class="w-full h-full object-cover" />
 
                             @if ($quickViewProduct->discount_percentage)
-                                <span class="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-rose-600 text-white font-black text-xs shadow-md">
-                                    -{{ $quickViewProduct->discount_percentage }}% OFF
-                                </span>
+                                <span class="absolute top-3 left-3 stamp stamp-deal">−{{ $quickViewProduct->discount_percentage }}% OFF</span>
                             @endif
 
                             @if ($quickViewProduct->seller?->sellerProfile?->is_on_vacation)
-                                <div class="absolute bottom-3 inset-x-3 p-2 bg-amber-500/90 backdrop-blur-xs text-white text-xs font-bold text-center rounded-xl shadow-xs">
+                                <div class="absolute bottom-3 inset-x-3 px-3 py-2 bg-amber-100 text-amber-950 text-[0.8125rem] font-bold text-center rounded-md ring-1 ring-amber-300">
                                     Seller Currently on Vacation
                                 </div>
                             @endif
                         </div>
 
-                        <!-- Thumbnails -->
                         @if ($quickViewProduct->images->count() > 1)
-                            <div class="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+                            <div class="flex gap-2 overflow-x-auto no-scrollbar p-1">
                                 @foreach ($quickViewProduct->images as $img)
                                     <button
                                         type="button"
                                         wire:click="selectQuickViewImage('{{ $img->public_url }}')"
-                                        class="shrink-0 w-16 h-16 rounded-xl border-2 overflow-hidden transition cursor-pointer {{ $quickViewActiveImageUrl === $img->public_url ? 'border-indigo-600 ring-2 ring-indigo-500/20 shadow-xs' : 'border-slate-200 hover:border-slate-300 opacity-70 hover:opacity-100' }}"
+                                        class="shrink-0 w-16 h-16 rounded-md overflow-hidden transition cursor-pointer {{ $quickViewActiveImageUrl === $img->public_url ? 'ring-2 ring-ink-950 ring-offset-2' : 'ring-1 ring-ink-200 opacity-70 hover:opacity-100' }}"
+                                        aria-label="Show photo {{ $loop->iteration }}"
+                                        aria-pressed="{{ $quickViewActiveImageUrl === $img->public_url ? 'true' : 'false' }}"
                                     >
-                                        <img src="{{ $img->public_url }}" alt="Thumbnail" class="w-full h-full object-cover"/>
+                                        <img src="{{ $img->public_url }}" alt="" class="w-full h-full object-cover"/>
                                     </button>
                                 @endforeach
                             </div>
                         @endif
                     </div>
 
-                    <!-- Right: Product Information & Purchase Controls -->
-                    <div class="space-y-4 text-xs">
-                        <!-- Brand & Meta -->
-                        <div class="space-y-1">
-                            <div class="flex items-center gap-2">
-                                <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-indigo-100 text-indigo-700">
-                                    {{ $quickViewProduct->category?->name ?? 'Electronics' }}
-                                </span>
+                    <div class="space-y-5">
+                        <div>
+                            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 lot-line pr-10">
+                                <span class="!text-brand-700">{{ $quickViewProduct->category?->name ?? 'Electronics' }}</span>
                                 @if ($quickViewProduct->brand)
-                                    <span class="text-slate-400 font-bold uppercase">{{ $quickViewProduct->brand->name }}</span>
+                                    <span>{{ $quickViewProduct->brand->name }}</span>
                                 @endif
                                 @if ($quickViewProduct->model_number)
-                                    <span class="text-slate-300">•</span>
-                                    <span class="font-mono text-slate-400">Mod: {{ $quickViewProduct->model_number }}</span>
+                                    <span>Model {{ $quickViewProduct->model_number }}</span>
                                 @endif
                             </div>
 
-                            <h2 class="text-lg sm:text-xl font-black text-slate-900 leading-snug tracking-tight">
-                                <a href="{{ route('catalog.show', $quickViewProduct->slug) }}" class="hover:text-indigo-600 transition">
-                                    {{ $quickViewProduct->title }}
-                                </a>
+                            <h2 id="quick-view-title" class="mt-2 text-xl sm:text-2xl font-extrabold text-ink-950 leading-tight" style="font-stretch: 110%">
+                                <a href="{{ route('catalog.show', $quickViewProduct->slug) }}" class="hover:underline decoration-ink-300">{{ $quickViewProduct->title }}</a>
                             </h2>
 
-                            <div class="flex items-center gap-2 text-slate-500 pt-0.5">
-                                <span>Sold by: <strong class="text-slate-700 font-semibold">{{ $quickViewProduct->seller?->sellerProfile?->store_name ?? 'Factory Direct' }}</strong></span>
+                            <div class="mt-2 flex flex-wrap items-center gap-2 text-[0.8125rem] text-ink-600">
+                                <span>Sold by <strong class="text-ink-900 font-semibold">{{ $quickViewProduct->seller?->sellerProfile?->store_name ?? 'Factory Direct' }}</strong></span>
                                 @if ($quickViewProduct->seller?->sellerProfile?->is_approved)
-                                    <span class="text-emerald-600 flex items-center gap-0.5 font-semibold text-[11px]">
-                                        <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>
-                                        Verified
-                                    </span>
+                                    <span class="seal">Verified</span>
                                 @endif
                             </div>
                         </div>
 
-                        <!-- Price Block -->
-                        <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-baseline justify-between gap-4">
+                        <div class="py-4 border-y border-ink-200 flex items-end justify-between gap-4">
                             <div>
-                                <span class="text-slate-400 text-[11px] block">Special Selling Price</span>
-                                <div class="flex items-baseline gap-2.5">
-                                    <span class="text-2xl font-black text-slate-900">৳{{ number_format($quickViewProduct->effective_selling_price, 2) }}</span>
+                                <span class="block text-xs font-semibold text-ink-600">Special Selling Price</span>
+                                <div class="mt-1 flex flex-wrap items-baseline gap-x-2.5">
+                                    <span class="denomination text-3xl text-ink-950">৳{{ number_format($quickViewProduct->effective_selling_price, 2) }}</span>
                                     @if ($quickViewProduct->regular_price && (float) $quickViewProduct->regular_price > $quickViewProduct->effective_selling_price)
-                                        <span class="text-sm text-slate-400 line-through">৳{{ number_format((float) $quickViewProduct->regular_price, 2) }}</span>
+                                        <span class="text-sm text-ink-500 line-through tabular-nums">৳{{ number_format((float) $quickViewProduct->regular_price, 2) }}</span>
                                     @endif
                                 </div>
                             </div>
 
                             @if ($quickViewProduct->savings_amount > 0)
-                                <div class="text-right">
-                                    <span class="px-2 py-1 rounded-lg text-xs font-black bg-emerald-100 text-emerald-800 inline-block shadow-2xs">
-                                        Save ৳{{ number_format($quickViewProduct->savings_amount, 0) }}
-                                    </span>
-                                </div>
+                                <span class="stamp bg-deal-50 text-deal-700 ring-1 ring-deal-200">Save ৳{{ number_format($quickViewProduct->savings_amount, 0) }}</span>
                             @endif
                         </div>
 
-                        <!-- Highlights & Warranty -->
-                        <div class="grid grid-cols-2 gap-2 text-[11px]">
+                        <ul class="space-y-1.5 text-[0.8125rem] text-ink-700">
                             @if ($quickViewProduct->warranty_period)
-                                <div class="p-2 rounded-xl bg-slate-50 border border-slate-100 flex items-center gap-1.5 text-slate-700">
-                                    <svg class="w-3.5 h-3.5 shrink-0 text-slate-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
-                                    <span class="font-medium truncate">{{ $quickViewProduct->warranty_period }}</span>
-                                </div>
+                                <li class="flex items-center gap-2"><x-storefront.icon name="shield" class="w-4 h-4 text-ink-500" />{{ $quickViewProduct->warranty_period }}</li>
                             @endif
-                            <div class="p-2 rounded-xl bg-slate-50 border border-slate-100 flex items-center gap-1.5 text-slate-700">
-                                <x-storefront.icon name="truck" class="w-3.5 h-3.5 text-slate-400" />
-                                <span class="font-medium truncate">{{ $quickViewProduct->delivery_info ?? '24-48 Hours Express Delivery' }}</span>
-                            </div>
-                        </div>
+                            <li class="flex items-center gap-2"><x-storefront.icon name="truck" class="w-4 h-4 text-ink-500" />{{ $quickViewProduct->delivery_info ?? '24-48 Hours Express Delivery' }}</li>
+                        </ul>
 
-                        <!-- Variations Selector -->
                         @if ($quickViewProduct->variations->isNotEmpty())
-                            <div class="space-y-1.5 pt-1">
-                                <label class="block font-bold text-slate-800 uppercase tracking-wider text-[10px]">Select Variation</label>
-                                <div class="flex flex-wrap gap-2">
+                            <fieldset>
+                                <legend class="text-sm font-bold text-ink-950">Select Variation</legend>
+                                <div class="mt-2 flex flex-wrap gap-2">
                                     @foreach ($quickViewProduct->variations as $var)
                                         @php
                                             $attrSummary = $var->attributeValues->pluck('value')->implode(' / ') ?: $var->sku;
@@ -835,78 +877,49 @@
                                         <button
                                             type="button"
                                             wire:click="selectQuickViewVariation({{ $var->id }})"
-                                            class="px-3 py-1.5 rounded-xl border text-xs cursor-pointer transition {{ $quickViewVariationId === $var->id ? 'border-indigo-600 bg-indigo-50/70 text-indigo-900 font-bold ring-2 ring-indigo-500/20 shadow-xs' : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700' }}"
+                                            class="min-h-10 px-3 py-1.5 rounded-md text-[0.8125rem] cursor-pointer transition {{ $quickViewVariationId === $var->id ? 'ring-2 ring-ink-950 bg-white text-ink-950 font-bold' : 'ring-1 ring-ink-300 bg-white hover:ring-ink-700 text-ink-800' }}"
+                                            aria-pressed="{{ $quickViewVariationId === $var->id ? 'true' : 'false' }}"
                                         >
                                             {{ $attrSummary }}
-                                            <span class="text-[10px] text-slate-400 font-mono ml-1">({{ $var->stock_quantity }} left)</span>
+                                            <span class="ml-1 lot-line">{{ $var->stock_quantity }} left</span>
                                         </button>
                                     @endforeach
                                 </div>
-                            </div>
+                            </fieldset>
                         @endif
 
-                        <!-- Quantity & Stock Status -->
-                        <div class="flex items-center justify-between pt-2">
+                        <div class="flex flex-wrap items-center justify-between gap-3">
                             <div class="flex items-center gap-3">
-                                <span class="font-bold text-slate-700">Quantity:</span>
-                                <div class="flex items-center border border-slate-300 rounded-xl overflow-hidden bg-slate-50">
-                                    <button
-                                        type="button"
-                                        wire:click="updateQuickViewQuantity(-1)"
-                                        class="px-3 py-1.5 text-slate-700 hover:bg-slate-200 font-bold cursor-pointer"
-                                    >
-                                        -
+                                <span class="text-sm font-bold text-ink-950" id="qv-qty-label">Quantity</span>
+                                <div class="stepper" role="group" aria-labelledby="qv-qty-label">
+                                    <button type="button" wire:click="updateQuickViewQuantity(-1)" aria-label="Decrease quantity" @disabled($quickViewQuantity <= 1)>
+                                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" d="M5 12h14"/></svg>
                                     </button>
-                                    <span class="px-4 py-1.5 font-bold text-slate-900 text-xs min-w-8 text-center bg-white">
-                                        {{ $quickViewQuantity }}
-                                    </span>
-                                    <button
-                                        type="button"
-                                        wire:click="updateQuickViewQuantity(1)"
-                                        class="px-3 py-1.5 text-slate-700 hover:bg-slate-200 font-bold cursor-pointer"
-                                    >
-                                        +
+                                    <span aria-live="polite">{{ $quickViewQuantity }}</span>
+                                    <button type="button" wire:click="updateQuickViewQuantity(1)" aria-label="Increase quantity">
+                                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
                                     </button>
                                 </div>
                             </div>
 
-                            <span class="inline-flex items-center gap-1.5 text-emerald-700 font-bold text-[11px] bg-emerald-50 px-2.5 py-1 rounded-full">
-                                <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                            <span class="inline-flex items-center gap-1.5 text-[0.8125rem] font-semibold text-emerald-800">
+                                <span class="w-2 h-2 rounded-full bg-emerald-600" aria-hidden="true"></span>
                                 In Stock Ready to Dispatch
                             </span>
                         </div>
 
-                        <!-- Actions -->
-                        <div class="space-y-2 pt-2 border-t border-slate-100">
-                            <div class="grid grid-cols-2 gap-3">
-                                <button
-                                    type="button"
-                                    wire:click="quickViewAddToCart"
-                                    class="py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-xs transition cursor-pointer"
-                                >
-                                    <svg class="w-4 h-4 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
-                                    <span>Add to Cart</span>
-                                </button>
-
-                                <button
-                                    type="button"
-                                    wire:click="quickViewBuyNow"
-                                    class="py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-md transition cursor-pointer"
-                                >
-                                    <span>Instant Buy Now &rarr;</span>
-                                </button>
-                            </div>
-
-                            <div class="text-center pt-1">
-                                <a 
-                                    href="{{ route('catalog.show', $quickViewProduct->slug) }}" 
-                                    class="text-xs font-bold text-indigo-600 hover:text-indigo-800 underline inline-flex items-center gap-1"
-                                >
-                                    <span>View Full Product Specifications, Tabs & Reviews</span>
-                                    <span>&rarr;</span>
-                                </a>
-                            </div>
+                        <div class="grid grid-cols-2 gap-2.5 pt-1">
+                            <button type="button" wire:click="quickViewAddToCart" wire:loading.attr="disabled" wire:target="quickViewAddToCart" class="btn btn-lg btn-outline">
+                                Add to Cart
+                            </button>
+                            <button type="button" wire:click="quickViewBuyNow" wire:loading.attr="disabled" wire:target="quickViewBuyNow" class="btn btn-lg btn-primary">
+                                Buy Now
+                            </button>
                         </div>
+
+                        <a href="{{ route('catalog.show', $quickViewProduct->slug) }}" class="text-link text-sm inline-block">
+                            See full details and reviews
+                        </a>
                     </div>
                 </div>
             </div>

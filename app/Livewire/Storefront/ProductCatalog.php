@@ -31,6 +31,14 @@ class ProductCatalog extends Component
 {
     use WithPagination;
 
+    /**
+     * Storefront pages share one pagination look.
+     */
+    public function paginationView(): string
+    {
+        return 'components.storefront.pagination';
+    }
+
     #[Url(as: 'search')]
     public string $search = '';
 

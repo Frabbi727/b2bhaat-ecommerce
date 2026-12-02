@@ -17,6 +17,14 @@ class CustomerOrders extends Component
 {
     use WithPagination;
 
+    /**
+     * Storefront pages share one pagination look.
+     */
+    public function paginationView(): string
+    {
+        return 'components.storefront.pagination';
+    }
+
     public string $statusFilter = 'all';
 
     public string $searchQuery = '';

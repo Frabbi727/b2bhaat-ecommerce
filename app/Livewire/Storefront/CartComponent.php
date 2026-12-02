@@ -3,10 +3,12 @@
 namespace App\Livewire\Storefront;
 
 use App\Models\Product;
+use App\Models\SalesChannel;
 use App\Models\Wishlist;
 use App\Services\Cart\CartSessionService;
 use App\Services\Logistics\ShippingCalculatorService;
 use Exception;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
@@ -119,13 +121,16 @@ class CartComponent extends Component
         }
         $insideDhakaShipping = $shippingByZone['inside_dhaka']['total_shipping'];
 
-        $productImages = Product::query()
-            ->with('primaryImage')
+        $cartProducts = Product::query()
+            ->with(['primaryImage', 'prices.salesChannel'])
             ->whereIn('id', collect($items)->pluck('product_id')->unique())
             ->get()
-            ->mapWithKeys(fn (Product $product): array => [$product->id => $product->primaryImage?->public_url]);
+            ->keyBy('id');
+
+        $productImages = $cartProducts->map(fn (Product $product): ?string => $product->primaryImage?->public_url);
 
         return view('livewire.storefront.cart-component', [
+            'wholesaleTierLabels' => $this->wholesaleTierLabels($items, $cartProducts),
             'productImages' => $productImages,
             'shippingByZone' => $shippingByZone,
             'insideDhakaShipping' => $insideDhakaShipping,
@@ -142,5 +147,39 @@ class CartComponent extends Component
             // Wholesale lots below their minimum, by product id; checkout refuses them, so say so here first (UX-7)
             'wholesaleShortfalls' => collect($cart->wholesaleMoqViolations())->keyBy('product_id')->all(),
         ]);
+    }
+
+    /**
+     * Names the wholesale price tier each wholesale line is priced at, for display only.
+     * A label is shown only when the line's unit price is exactly one of the product's wholesale tier prices.
+     *
+     * @param  array<string, array<string, mixed>>  $items
+     * @param  Collection<int, Product>  $products
+     * @return array<string, string>
+     */
+    private function wholesaleTierLabels(array $items, Collection $products): array
+    {
+        $labels = [];
+
+        foreach ($items as $item) {
+            if (($item['sales_channel_slug'] ?? null) !== SalesChannel::WHOLESALE || ($item['is_quoted'] ?? false)) {
+                continue;
+            }
+
+            $tier = $products->get($item['product_id'])?->prices
+                ->filter(fn ($price): bool => $price->salesChannel?->slug === SalesChannel::WHOLESALE
+                    && ($price->variation_id === $item['variation_id'] || $price->variation_id === null)
+                    && abs((float) $price->unit_price - (float) $item['unit_price']) < 0.005)
+                ->sortByDesc('min_quantity')
+                ->first();
+
+            if ($tier) {
+                $labels[$item['key']] = $tier->max_quantity
+                    ? "{$tier->min_quantity}–{$tier->max_quantity} tier"
+                    : "{$tier->min_quantity}+ tier";
+            }
+        }
+
+        return $labels;
     }
 }
