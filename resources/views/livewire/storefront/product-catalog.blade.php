@@ -217,14 +217,14 @@
 
                 @php
                     $homeCategories = $categories->take(6);
-                    $categoryColumns = [1 => 'lg:grid-cols-1', 2 => 'lg:grid-cols-2', 3 => 'lg:grid-cols-3', 4 => 'lg:grid-cols-4', 5 => 'lg:grid-cols-5', 6 => 'lg:grid-cols-6'][$homeCategories->count()];
                 @endphp
-                <div class="grid grid-cols-2 {{ $homeCategories->count() % 3 === 0 ? 'sm:grid-cols-3' : 'sm:grid-cols-2' }} {{ $categoryColumns }} border-l border-ink-200 bg-white">
+                {{-- Fixed tile width: one or two categories stay small tiles instead of stretching across the page. --}}
+                <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 border-l border-ink-200">
                     @foreach ($homeCategories as $cat)
                         <button
                             type="button"
                             wire:click="selectCategory({{ $cat->id }})"
-                            class="group flex flex-col text-left p-3 sm:p-4 border-r border-b border-ink-200 hover:bg-ink-50 transition-colors cursor-pointer"
+                            class="group flex flex-col text-left p-3 sm:p-4 bg-white border-r border-b border-ink-200 hover:bg-ink-50 transition-colors cursor-pointer"
                         >
                             <span class="block aspect-[5/4] lg:aspect-[16/10] w-full rounded-md overflow-hidden bg-brand-50">
                                 @if ($cat->icon_url)

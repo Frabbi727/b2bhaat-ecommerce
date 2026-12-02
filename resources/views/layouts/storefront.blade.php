@@ -365,7 +365,7 @@
                     <dd class="mt-1 text-brand-200 text-[0.8125rem]">Every seller's trade licence is checked before they can sell.</dd>
                 </div>
                 <div class="py-5 sm:pl-6 lg:pr-6 border-b lg:border-b-0 lg:border-r border-brand-700">
-                    <dt class="text-white font-bold" style="font-stretch: 112%">Returns within {{ $returnWindowHours }} hours</dt>
+                    <dt class="text-white font-bold" style="font-stretch: 112%">Returns within {{ $returnWindowHours }} {{ str('hour')->plural($returnWindowHours) }}</dt>
                     <dd class="mt-1 text-brand-200 text-[0.8125rem]">Your payment is held until then. <a href="{{ route('pages.returns') }}" class="underline hover:text-white">Read the return policy</a></dd>
                 </div>
                 <div class="py-5 sm:pr-6 lg:px-6 border-b sm:border-b-0 sm:border-r border-brand-700">
