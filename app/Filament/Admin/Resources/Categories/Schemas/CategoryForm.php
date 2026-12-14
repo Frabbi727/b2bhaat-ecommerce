@@ -2,6 +2,8 @@
 
 namespace App\Filament\Admin\Resources\Categories\Schemas;
 
+use App\Enums\ImageSlot;
+use App\Filament\Shared\ImageField;
 use App\Models\Category;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
@@ -68,14 +70,8 @@ class CategoryForm
                     ->collapsed()
                     ->columns(['default' => 1, 'sm' => 2])
                     ->schema([
-                        TextInput::make('icon_url')
-                            ->label('Icon link')
-                            ->placeholder('https://…')
-                            ->maxLength(2048),
-                        TextInput::make('banner_url')
-                            ->label('Banner link')
-                            ->placeholder('https://…')
-                            ->maxLength(2048),
+                        ImageField::make('icon_url', ImageSlot::CategoryIcon, 'Icon'),
+                        ImageField::make('banner_url', ImageSlot::CategoryBanner, 'Banner'),
                     ]),
             ]);
     }

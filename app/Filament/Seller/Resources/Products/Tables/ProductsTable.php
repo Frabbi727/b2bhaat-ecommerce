@@ -262,7 +262,7 @@ class ProductsTable
                         ->color('danger')
                         ->requiresConfirmation()
                         ->modalHeading('Delete selected products?')
-                        ->modalDescription('This cannot be undone. Products that already appear on an order are kept and hidden instead, so invoices stay correct.')
+                        ->modalDescription('This cannot be undone: their uploaded photos are permanently deleted from storage. Products that already appear on an order are kept and hidden instead, so invoices stay correct.')
                         ->action(fn (Collection $records) => self::deleteOrHide($records))
                         ->deselectRecordsAfterCompletion(),
                 ]),
@@ -316,7 +316,7 @@ class ProductsTable
     {
         return DeleteAction::make()
             ->modalHeading(fn (Product $record): string => "Delete “{$record->title}”?")
-            ->modalDescription('This removes the product, its prices, photos and stock records. It cannot be undone.')
+            ->modalDescription('This removes the product, its prices and stock records, and permanently deletes its uploaded photos from storage. It cannot be undone.')
             ->before(function (DeleteAction $action, Product $record): void {
                 if ($record->hasBeenOrdered()) {
                     Notification::make()

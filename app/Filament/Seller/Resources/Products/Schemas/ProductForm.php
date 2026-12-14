@@ -2,10 +2,12 @@
 
 namespace App\Filament\Seller\Resources\Products\Schemas;
 
+use App\Enums\ImageSlot;
 use App\Enums\ProductApprovalStatus;
 use App\Exceptions\ApprovalConflictException;
 use App\Filament\Seller\Resources\Products\Pages\EditProduct;
 use App\Filament\Shared\ChangeRequestSummary;
+use App\Filament\Shared\ImageField;
 use App\Models\AttributeValue;
 use App\Models\Brand;
 use App\Models\Category;
@@ -18,7 +20,6 @@ use App\Services\Catalog\PriceSet;
 use App\Services\Catalog\ProductApprovalService;
 use Closure;
 use Filament\Actions\Action;
-use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\KeyValue;
 use Filament\Forms\Components\Placeholder;
@@ -259,32 +260,21 @@ class ProductForm
     protected static function photosSection(): Section
     {
         return Section::make('Photos')
-            ->description('JPG, PNG or WebP, up to 2 MB each. Square photos of at least 800 × 800 px look best. The first photo is the cover image; drag photos to reorder them.')
+            ->description('Upload JPG, PNG or WebP (shrunk automatically to 120 KB), or paste a link. Square photos of at least 800 × 800 px look best. The first photo is the cover image; drag photos to reorder them.')
             ->schema([
                 Repeater::make('images')
                     ->relationship('images')
                     ->hiddenLabel()
                     ->schema([
-                        FileUpload::make('image_url')
-                            ->hiddenLabel()
-                            ->image()
-                            ->imagePreviewHeight('160')
-                            ->disk('public')
-                            ->directory('products')
-                            ->visibility('public')
-                            ->maxSize(2048)
-                            ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp'])
-                            // Some catalogue photos are remote URLs, not files on the disk; keep and preview them
-                            // instead of silently dropping them (which made the product impossible to save)
-                            ->fetchFileInformation(false)
-                            ->getUploadedFileUsing(fn (FileUpload $component, string $file, string|array|null $storedFileNames): ?array => filter_var($file, FILTER_VALIDATE_URL)
-                                ? ['name' => basename((string) parse_url($file, PHP_URL_PATH)) ?: 'photo', 'size' => 0, 'type' => null, 'url' => $file]
-                                : $component->getUploadedFile($file, $storedFileNames))
-                            ->required(),
+                        ImageField::make('image_url', ImageSlot::ProductPhoto, 'Photo', required: true),
                     ])
                     ->orderColumn('sort_order')
                     ->grid(['default' => 2, 'md' => 3])
                     ->addActionLabel('Add photo')
+                    ->deleteAction(fn (Action $action): Action => $action
+                        ->requiresConfirmation()
+                        ->modalHeading('Delete this photo?')
+                        ->modalDescription('It is permanently removed from storage when you save the product.'))
                     ->defaultItems(0),
             ]);
     }

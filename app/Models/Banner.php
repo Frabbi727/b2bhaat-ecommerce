@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Models\Traits\Auditable;
+use App\Models\Traits\CleansUpStoredImages;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -13,6 +14,7 @@ use Illuminate\Database\Eloquent\Model;
 class Banner extends Model
 {
     use Auditable;
+    use CleansUpStoredImages;
     use HasFactory;
 
     public const POSITION_HERO = 'hero_slider';
@@ -121,5 +123,13 @@ class Banner extends Model
         }
 
         return 'Showing in the shop';
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function storedImageColumns(): array
+    {
+        return ['desktop_image_url', 'mobile_image_url'];
     }
 }

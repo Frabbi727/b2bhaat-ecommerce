@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Traits\Auditable;
+use App\Services\Media\StoredImageCleaner;
 use App\Services\Sms\OrderNotificationService;
 use App\Services\Sms\Support\PhoneNormalizer;
 use Filament\Models\Contracts\FilamentUser;
@@ -72,6 +73,13 @@ class User extends Authenticatable implements FilamentUser
 
     protected static function booted(): void
     {
+        // A seller's products (and their photo rows) go by database cascade, so their files are collected first
+        static::deleting(fn (User $user) => app(StoredImageCleaner::class)->holdFor(
+            $user,
+            ProductImage::query()->whereIn('product_id', $user->products()->select('id'))->pluck('image_url'),
+        ));
+        static::deleted(fn (User $user) => app(StoredImageCleaner::class)->deleteHeldFor($user));
+
         static::updated(function (User $user): void {
             $approved = $user->wasChanged('is_wholesale_approved') && $user->is_wholesale_approved;
             $rejected = $user->wasChanged('wholesale_rejected_at') && $user->wholesale_rejected_at !== null;

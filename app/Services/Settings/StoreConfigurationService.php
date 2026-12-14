@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Services\Settings;
 
+use App\Models\ProductImage;
 use App\Models\StoreSetting;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Storage;
 
 class StoreConfigurationService
 {
@@ -92,7 +92,7 @@ class StoreConfigurationService
     {
         $path = (string) $this->get('store_logo_path', '');
 
-        return $path !== '' ? Storage::disk('public')->url($path) : asset($fallback);
+        return $path !== '' ? (string) ProductImage::resolvePublicUrl($path) : asset($fallback);
     }
 
     /**

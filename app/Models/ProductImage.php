@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Traits\CleansUpStoredImages;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -10,6 +11,8 @@ use Illuminate\Support\Str;
 
 class ProductImage extends Model
 {
+    use CleansUpStoredImages;
+
     protected $fillable = [
         'product_id',
         'image_url',
@@ -51,5 +54,13 @@ class ProductImage extends Model
     public function product(): BelongsTo
     {
         return $this->belongsTo(Product::class);
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function storedImageColumns(): array
+    {
+        return ['image_url'];
     }
 }

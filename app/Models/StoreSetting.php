@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Models\Traits\Auditable;
+use App\Services\Media\StoredImageCleaner;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Cache;
@@ -25,6 +26,16 @@ class StoreSetting extends Model
     protected $casts = [
         'is_public' => 'boolean',
     ];
+
+    protected static function booted(): void
+    {
+        // Replacing or clearing the store logo removes the old uploaded file
+        static::updated(function (StoreSetting $setting): void {
+            if (in_array($setting->key, StoredImageCleaner::SETTING_KEYS, true) && $setting->wasChanged('value')) {
+                app(StoredImageCleaner::class)->deleteWhenUnused([$setting->getOriginal('value')]);
+            }
+        });
+    }
 
     public static function castValue(mixed $value, string $type): mixed
     {

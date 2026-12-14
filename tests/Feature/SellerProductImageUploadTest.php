@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Enums\ImageSlot;
 use App\Filament\Seller\Resources\Products\Pages\EditProduct;
+use App\Filament\Shared\ImageField;
 use App\Models\Product;
 use App\Models\ProductImage;
 use App\Models\User;
@@ -88,5 +90,53 @@ class SellerProductImageUploadTest extends TestCase
         ]);
 
         $this->assertSame('https://images.unsplash.com/photo-test?w=800', $image->public_url);
+    }
+
+    public function test_uploaded_photo_is_shrunk_to_the_product_photo_cap(): void
+    {
+        $undoRepeaterFake = Repeater::fake();
+
+        Livewire::test(EditProduct::class, ['record' => $this->product->getRouteKey()])
+            ->fillForm(['images' => [['image_url' => [UploadedFile::fake()->image('huge.jpg', 3000, 3000)], 'is_primary' => true]]])
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        $undoRepeaterFake();
+
+        $path = ProductImage::where('product_id', $this->product->id)->sole()->image_url;
+        $this->assertStringEndsWith('.webp', $path);
+        $this->assertLessThanOrEqual(ImageSlot::ProductPhoto->maxBytes(), Storage::disk('public')->size($path));
+        $this->assertLessThanOrEqual(1000, getimagesizefromstring(Storage::disk('public')->get($path))[0]);
+    }
+
+    public function test_seller_can_add_a_photo_by_link(): void
+    {
+        $undoRepeaterFake = Repeater::fake();
+
+        Livewire::test(EditProduct::class, ['record' => $this->product->getRouteKey()])
+            ->fillForm(['images' => [['image_url_source' => ImageField::LINK, 'image_url_link' => 'https://cdn.example.com/nails.jpg', 'is_primary' => true]]])
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        $undoRepeaterFake();
+
+        $this->assertSame('https://cdn.example.com/nails.jpg', ProductImage::where('product_id', $this->product->id)->sole()->image_url);
+    }
+
+    public function test_removing_a_photo_deletes_its_file_from_storage(): void
+    {
+        Storage::disk('public')->put('products/old.webp', 'x');
+        $this->product->images()->create(['image_url' => 'products/old.webp', 'is_primary' => true, 'sort_order' => 0]);
+        $undoRepeaterFake = Repeater::fake();
+
+        Livewire::test(EditProduct::class, ['record' => $this->product->getRouteKey()])
+            ->fillForm(['images' => []])
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        $undoRepeaterFake();
+
+        $this->assertSame(0, ProductImage::where('product_id', $this->product->id)->count());
+        Storage::disk('public')->assertMissing('products/old.webp');
     }
 }

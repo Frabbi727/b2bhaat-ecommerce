@@ -8,6 +8,7 @@ use App\Enums\FlashSaleStatus;
 use App\Enums\FlashSaleSubmissionStatus;
 use App\Enums\SellerEligibilityType;
 use App\Models\Traits\Auditable;
+use App\Models\Traits\CleansUpStoredImages;
 use App\Services\Promotions\FlashSalePricing;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
@@ -21,6 +22,7 @@ use Illuminate\Support\Facades\DB;
 class FlashSale extends Model
 {
     use Auditable;
+    use CleansUpStoredImages;
     use HasFactory;
 
     protected $fillable = [
@@ -246,5 +248,13 @@ class FlashSale extends Model
     private function publishedStatuses(): array
     {
         return [FlashSaleStatus::Scheduled->value, FlashSaleStatus::Active->value];
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function storedImageColumns(): array
+    {
+        return ['banner_path'];
     }
 }

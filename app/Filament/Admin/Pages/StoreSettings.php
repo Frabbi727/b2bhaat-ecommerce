@@ -4,10 +4,11 @@ declare(strict_types=1);
 
 namespace App\Filament\Admin\Pages;
 
+use App\Enums\ImageSlot;
+use App\Filament\Shared\ImageField;
 use App\Services\Settings\StoreConfigurationService;
 use BackedEnum;
 use Filament\Actions\Action;
-use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
@@ -117,7 +118,11 @@ class StoreSettings extends Page
                     Actions::make([
                         Action::make('save')
                             ->label('Save settings')
-                            ->submit('save')
+                            ->action(fn () => $this->save())
+                            ->requiresConfirmation(fn (): bool => $this->storedImagesRemovedOnSave() > 0)
+                            ->modalHeading('Delete the logo permanently?')
+                            ->modalDescription('The uploaded logo will be permanently deleted from storage when you save.')
+                            ->modalSubmitActionLabel('Save and delete')
                             ->keyBindings(['mod+s']),
                     ]),
                 ]),
@@ -189,16 +194,12 @@ class StoreSettings extends Page
                     ->description('Used in the shop header, emails, invoices, challans and shipping labels.')
                     ->columns(['default' => 1, 'md' => 2])
                     ->schema([
-                        FileUpload::make('store_logo_path')
-                            ->label('Logo')
-                            ->image()
-                            ->disk('public')
-                            ->directory('brand')
-                            ->visibility('public')
-                            ->maxSize(1024)
-                            ->acceptedFileTypes(['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'])
-                            ->imagePreviewHeight('80')
-                            ->helperText('Square PNG works best. Remove it to go back to the default logo.'),
+                        ImageField::make(
+                            'store_logo_path',
+                            ImageSlot::StoreLogo,
+                            'Logo',
+                            helperText: 'Square PNG or SVG works best (shrunk automatically to 120 KB). Remove it to go back to the default logo.',
+                        ),
 
                         TextInput::make('store_tagline')
                             ->label('Tagline')
@@ -539,5 +540,12 @@ class StoreSettings extends Page
             ->body('The shop uses the new settings straight away.')
             ->success()
             ->send();
+    }
+
+    private function storedImagesRemovedOnSave(): int
+    {
+        return ImageField::countStoredImagesRemoved($this->data ?? [], [
+            'store_logo_path' => (string) app(StoreConfigurationService::class)->get('store_logo_path', '') ?: null,
+        ]);
     }
 }

@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace App\Filament\Admin\Resources\FlashSales\Schemas;
 
 use App\Enums\FlashSaleStatus;
+use App\Enums\ImageSlot;
 use App\Enums\SellerEligibilityType;
+use App\Filament\Shared\ImageField;
 use App\Models\FlashSale;
 use Filament\Forms\Components\DateTimePicker;
-use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
@@ -70,12 +71,12 @@ class FlashSaleForm
                     ->placeholder('Brief description shown to customers')
                     ->disabled(fn (?FlashSale $record): bool => self::isTerminal($record)),
 
-                FileUpload::make('banner_path')
-                    ->label('Promotional Banner')
-                    ->image()
-                    ->disk('public')
-                    ->directory('flash-sales')
-                    ->disabled(fn (?FlashSale $record): bool => self::isTerminal($record)),
+                ImageField::make(
+                    'banner_path',
+                    ImageSlot::FlashSaleBanner,
+                    'Promotional Banner',
+                    disabled: fn (?FlashSale $record): bool => self::isTerminal($record),
+                ),
             ]);
     }
 

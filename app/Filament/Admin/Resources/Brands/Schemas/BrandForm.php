@@ -2,6 +2,8 @@
 
 namespace App\Filament\Admin\Resources\Brands\Schemas;
 
+use App\Enums\ImageSlot;
+use App\Filament\Shared\ImageField;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Schemas\Components\Section;
@@ -37,11 +39,7 @@ class BrandForm
                             ->unique(ignoreRecord: true)
                             ->helperText('Filled in from the name.'),
 
-                        TextInput::make('logo_url')
-                            ->label('Logo link')
-                            ->url()
-                            ->maxLength(2048)
-                            ->placeholder('https://…')
+                        ImageField::make('logo_url', ImageSlot::BrandLogo, 'Logo')
                             ->columnSpanFull(),
 
                         Toggle::make('is_active')

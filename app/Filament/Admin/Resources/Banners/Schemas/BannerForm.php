@@ -2,10 +2,11 @@
 
 namespace App\Filament\Admin\Resources\Banners\Schemas;
 
+use App\Enums\ImageSlot;
+use App\Filament\Shared\ImageField;
 use App\Models\Banner;
 use Closure;
 use Filament\Forms\Components\DateTimePicker;
-use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
@@ -105,22 +106,26 @@ class BannerForm
     private static function pictureSection(): Section
     {
         return Section::make('Picture')
-            ->description('JPG, PNG or WebP, up to 4 MB. Keep words out of the picture edges; they can be cropped.')
+            ->description('Upload JPG, PNG or WebP (shrunk automatically to 500 KB), or paste a link. Keep words out of the picture edges; they can be cropped.')
             ->visible(fn (Get $get): bool => $get('position') !== Banner::POSITION_TOP_STRIP)
             ->schema([
                 Grid::make(['default' => 1, 'md' => 3])->schema([
-                    self::imageUpload('desktop_image_url')
-                        ->label(fn (Get $get): string => $get('position') === Banner::POSITION_HERO ? 'Computer picture' : 'Picture')
-                        ->helperText(fn (Get $get): string => $get('position') === Banner::POSITION_HERO
+                    ImageField::make(
+                        'desktop_image_url',
+                        ImageSlot::BannerDesktop,
+                        fn (Get $get): string => $get('position') === Banner::POSITION_HERO ? 'Computer picture' : 'Picture',
+                        required: true,
+                        helperText: fn (Get $get): string => $get('position') === Banner::POSITION_HERO
                             ? 'Wide, 21:9. For example 1920 × 820 px.'
-                            : 'Wide and short. For example 1200 × 360 px.')
-                        ->columnSpan(['md' => 2])
-                        ->required(),
+                            : 'Wide and short. For example 1200 × 360 px.',
+                    )->columnSpan(['md' => 2]),
 
-                    self::imageUpload('mobile_image_url')
-                        ->label('Phone picture')
-                        ->helperText('Optional, 4:3. For example 1200 × 900 px. Without it, phones show the computer picture cropped.')
-                        ->visible(fn (Get $get): bool => $get('position') === Banner::POSITION_HERO),
+                    ImageField::make(
+                        'mobile_image_url',
+                        ImageSlot::BannerMobile,
+                        'Phone picture',
+                        helperText: 'Optional, 4:3. For example 1200 × 900 px. Without it, phones show the computer picture cropped.',
+                    )->visible(fn (Get $get): bool => $get('position') === Banner::POSITION_HERO),
                 ]),
             ]);
     }
@@ -173,25 +178,5 @@ class BannerForm
                         : 'Lower numbers show first.')
                     ->required(),
             ]);
-    }
-
-    /**
-     * Upload to the public disk. Older banners hold full image addresses instead of uploaded files; keep and
-     * preview those rather than dropping them, the same way product photos do.
-     */
-    private static function imageUpload(string $name): FileUpload
-    {
-        return FileUpload::make($name)
-            ->image()
-            ->disk('public')
-            ->directory('banners')
-            ->visibility('public')
-            ->maxSize(4096)
-            ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp'])
-            ->imagePreviewHeight('180')
-            ->fetchFileInformation(false)
-            ->getUploadedFileUsing(fn (FileUpload $component, string $file, string|array|null $storedFileNames): ?array => filter_var($file, FILTER_VALIDATE_URL)
-                ? ['name' => basename((string) parse_url($file, PHP_URL_PATH)) ?: 'banner', 'size' => 0, 'type' => null, 'url' => $file]
-                : $component->getUploadedFile($file, $storedFileNames));
     }
 }

@@ -227,8 +227,8 @@
                             class="group flex flex-col text-left p-3 sm:p-4 bg-white border-r border-b border-ink-200 hover:bg-ink-50 transition-colors cursor-pointer"
                         >
                             <span class="block aspect-[5/4] lg:aspect-[16/10] w-full rounded-md overflow-hidden bg-brand-50">
-                                @if ($cat->icon_url)
-                                    <img src="{{ $cat->icon_url }}" alt="" class="w-full h-full object-cover transition duration-700 ease-[var(--ease-out-quint)] group-hover:scale-[1.05]" loading="lazy"/>
+                                @if ($cat->icon_public_url)
+                                    <img src="{{ $cat->icon_public_url }}" alt="" class="w-full h-full object-cover transition duration-700 ease-[var(--ease-out-quint)] group-hover:scale-[1.05]" loading="lazy"/>
                                 @else
                                     <span class="relative grid place-items-center w-full h-full text-brand-200 overflow-hidden">
                                         <span class="guilloche absolute inset-[-30%]" aria-hidden="true"></span>

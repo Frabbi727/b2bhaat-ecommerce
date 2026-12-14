@@ -7,6 +7,7 @@ namespace App\Filament\Admin\Resources\FlashSales\Pages;
 use App\Enums\FlashSaleStatus;
 use App\Exceptions\InvalidStatusTransitionException;
 use App\Filament\Admin\Resources\FlashSales\FlashSaleResource;
+use App\Filament\Shared\ConfirmsImageRemovalOnSave;
 use App\Models\FlashSale;
 use App\Services\Promotions\FlashSaleLifecycleService;
 use Carbon\Carbon;
@@ -17,6 +18,8 @@ use Filament\Resources\Pages\EditRecord;
 
 class EditFlashSale extends EditRecord
 {
+    use ConfirmsImageRemovalOnSave;
+
     protected static string $resource = FlashSaleResource::class;
 
     public function getSubheading(): ?string
@@ -189,6 +192,7 @@ class EditFlashSale extends EditRecord
                 }),
 
             DeleteAction::make()
+                ->modalDescription('Its uploaded banner is permanently deleted from storage. This cannot be undone.')
                 ->visible(fn (FlashSale $record): bool => $record->status === FlashSaleStatus::Draft),
         ];
     }

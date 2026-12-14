@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Enums\ProductApprovalStatus;
 use App\Models\Traits\Auditable;
 use App\Services\Inventory\ProductCodeGenerator;
+use App\Services\Media\StoredImageCleaner;
 use App\Services\Promotions\FlashSalePricing;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -64,6 +65,10 @@ class Product extends Model
      */
     protected static function booted(): void
     {
+        // Photo rows go with the product by database cascade (no model events), so their files are collected first
+        static::deleting(fn (Product $product) => app(StoredImageCleaner::class)->holdFor($product, $product->images()->pluck('image_url')));
+        static::deleted(fn (Product $product) => app(StoredImageCleaner::class)->deleteHeldFor($product));
+
         // A copied product is a different item: it must not inherit the original's SKU or barcode
         static::replicating(function (Product $replica): void {
             $replica->sku = null;

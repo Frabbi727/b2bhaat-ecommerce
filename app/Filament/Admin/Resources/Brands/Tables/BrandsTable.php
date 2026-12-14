@@ -50,6 +50,7 @@ class BrandsTable
     public static function deleteAction(): DeleteAction
     {
         return DeleteAction::make()
+            ->modalDescription('Its uploaded logo is permanently deleted from storage. This cannot be undone.')
             ->hidden(fn (Brand $record): bool => $record->products()->exists());
     }
 }

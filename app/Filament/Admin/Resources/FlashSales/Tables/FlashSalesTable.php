@@ -210,6 +210,7 @@ class FlashSalesTable
                 EditAction::make(),
 
                 DeleteAction::make()
+                    ->modalDescription('Its uploaded banner is permanently deleted from storage. This cannot be undone.')
                     ->visible(fn (FlashSale $record): bool => $record->status === FlashSaleStatus::Draft),
             ]);
     }
