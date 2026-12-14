@@ -69,7 +69,7 @@ class CategoriesTable
     public static function deleteAction(): DeleteAction
     {
         return DeleteAction::make()
-                ->modalDescription('Its uploaded icon and banner are permanently deleted from storage. This cannot be undone.')
+            ->modalDescription('Its uploaded icon and banner are permanently deleted from storage. This cannot be undone.')
             ->hidden(fn (Category $record): bool => $record->products()->exists() || $record->children()->exists());
     }
 }
