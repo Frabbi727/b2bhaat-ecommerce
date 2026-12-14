@@ -105,6 +105,32 @@ class StoredImageCleaner
         return StoreSetting::query()->whereIn('key', self::SETTING_KEYS)->where('value', $path)->exists();
     }
 
+    /**
+     * Every uploaded path currently in use, loaded in one pass (for sweeping whole folders).
+     *
+     * @return array<string, true>
+     */
+    public function referencedPaths(): array
+    {
+        $paths = [];
+
+        foreach (self::REFERENCES as $table => $columns) {
+            foreach ($columns as $column) {
+                DB::table($table)->whereNotNull($column)->distinct()->pluck($column)
+                    ->each(function (?string $path) use (&$paths): void {
+                        $paths[$path] = true;
+                    });
+            }
+        }
+
+        StoreSetting::query()->whereIn('key', self::SETTING_KEYS)->pluck('value')
+            ->each(function (?string $path) use (&$paths): void {
+                $paths[(string) $path] = true;
+            });
+
+        return $paths;
+    }
+
     public static function isStoredFile(?string $path): bool
     {
         return is_string($path)
