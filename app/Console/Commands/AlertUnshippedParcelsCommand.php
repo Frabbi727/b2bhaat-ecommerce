@@ -30,13 +30,8 @@ class AlertUnshippedParcelsCommand extends Command
     {
         $days = $config->getUnshippedParcelAlertDays();
 
-        $parcels = SubOrder::query()
+        $parcels = self::unshippedParcels($days)
             ->whereNull('unshipped_alerted_at')
-            ->where('created_at', '<=', now()->subDays($days))
-            ->whereHas('fulfillmentStatus', fn (Builder $query) => $query->whereIn('slug', ParcelCancellationService::NOT_YET_DISPATCHED))
-            ->whereHas('order', fn (Builder $order) => $order
-                ->whereHas('paymentMethod', fn (Builder $method) => $method->where('slug', 'cod'))
-                ->orWhereHas('paymentStatus', fn (Builder $status) => $status->whereIn('slug', PaymentStatus::MONEY_RECEIVED)))
             ->with('seller')
             ->orderBy('id')
             ->get();
@@ -66,5 +61,21 @@ class AlertUnshippedParcelsCommand extends Command
         $this->info("{$parcels->count()} parcel(s) not shipped after {$days} days: sellers and admins told.");
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Parcels that could ship (cash on delivery, or paid) but are still not dispatched $days after they were placed,
+     * whether or not the alert went out already.
+     *
+     * @return Builder<SubOrder>
+     */
+    public static function unshippedParcels(int $days): Builder
+    {
+        return SubOrder::query()
+            ->where('created_at', '<=', now()->subDays($days))
+            ->whereHas('fulfillmentStatus', fn (Builder $query) => $query->whereIn('slug', ParcelCancellationService::NOT_YET_DISPATCHED))
+            ->whereHas('order', fn (Builder $order) => $order
+                ->whereHas('paymentMethod', fn (Builder $method) => $method->where('slug', 'cod'))
+                ->orWhereHas('paymentStatus', fn (Builder $status) => $status->whereIn('slug', PaymentStatus::MONEY_RECEIVED)));
     }
 }

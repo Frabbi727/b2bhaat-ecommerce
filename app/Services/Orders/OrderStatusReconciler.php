@@ -7,6 +7,7 @@ namespace App\Services\Orders;
 use App\Models\Order;
 use App\Models\OrderStatus;
 use App\Services\Cart\CouponService;
+use Illuminate\Support\Collection;
 
 /**
  * ORD-1: an order's status is worked out from its parcels (sub-orders), never set by hand.
@@ -40,26 +41,17 @@ class OrderStatusReconciler
             return;
         }
 
-        $stillOpen = $parcelStates->contains(
-            fn (?string $state): bool => $state !== 'delivered' && ! in_array($state, self::UNDELIVERED_END_STATES, true)
-        );
         $currentState = $order->orderStatus?->slug;
+        $expectedState = self::expectedStatusSlug($parcelStates, $currentState);
 
-        if ($stillOpen) {
-            if (in_array($currentState, self::CLOSED_ORDER_STATES, true)) {
-                $this->setStatus($order, 'processing');
-            }
-
-            return;
+        if ($expectedState !== null) {
+            $this->setStatus($order, $expectedState);
         }
 
-        if ($parcelStates->contains('delivered')) {
-            $this->setStatus($order, 'completed');
-
+        // Every parcel ended undelivered: settle the coupon and payment status even when the order already said Cancelled
+        if (($expectedState ?? $currentState) !== 'cancelled') {
             return;
         }
-
-        $this->setStatus($order, 'cancelled');
 
         // AR-04: nothing was delivered or sent back, so the coupon use is given back (a return keeps it spent)
         if ($parcelStates->every(fn (?string $state): bool => $state === 'cancelled')) {
@@ -68,6 +60,30 @@ class OrderStatusReconciler
 
         // AR-05: the payment status says "Refunded" only once the refunds are paid out (RefundService)
         app(RefundService::class)->syncPaymentStatus($order);
+    }
+
+    /**
+     * The order status the parcels call for, or null when the order's status already fits them (or it has no parcels).
+     *
+     * @param  Collection<int, ?string>  $parcelStates  each parcel's fulfillment status slug
+     */
+    public static function expectedStatusSlug(Collection $parcelStates, ?string $currentSlug): ?string
+    {
+        if ($parcelStates->isEmpty()) {
+            return null;
+        }
+
+        $stillOpen = $parcelStates->contains(
+            fn (?string $state): bool => $state !== 'delivered' && ! in_array($state, self::UNDELIVERED_END_STATES, true)
+        );
+
+        if ($stillOpen) {
+            $expected = in_array($currentSlug, self::CLOSED_ORDER_STATES, true) ? 'processing' : null;
+        } else {
+            $expected = $parcelStates->contains('delivered') ? 'completed' : 'cancelled';
+        }
+
+        return $expected !== $currentSlug ? $expected : null;
     }
 
     private function setStatus(Order $order, string $slug): void

@@ -11,6 +11,7 @@ use App\Notifications\Payments\PaymentsAwaitingVerification;
 use App\Services\Payments\PaymentVerificationService;
 use App\Services\Settings\StoreConfigurationService;
 use Illuminate\Console\Command;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Notification;
 use Throwable;
 
@@ -34,15 +35,14 @@ class ExpireUnverifiedPaymentsCommand extends Command
         }
 
         $reminderHours = $config->getMfsVerificationReminderHours();
-        $timeoutHours = max($config->getMfsVerificationTimeoutHours(), $reminderHours + 1);
+        $timeoutHours = self::timeoutHours($config);
 
         $expired = 0;
         $failed = [];
 
         // Paged by id, not offset: each expiry takes the order out of the result, which would make offset pages skip
         // orders (Wave 1 review M-2). One failing order is reported and the rest still expire (M-1).
-        Order::where('payment_status_id', $awaitingId)
-            ->where('created_at', '<=', now()->subHours($timeoutHours))
+        self::overdueOrders($timeoutHours)
             ->lazyById(200)
             ->each(function (Order $order) use ($verification, $timeoutHours, &$expired, &$failed): void {
                 try {
@@ -80,5 +80,22 @@ class ExpireUnverifiedPaymentsCommand extends Command
         }
 
         return self::SUCCESS;
+    }
+
+    /** Hours before an unchecked payment's order is cancelled: always at least an hour after the reminder. */
+    public static function timeoutHours(StoreConfigurationService $config): int
+    {
+        return max($config->getMfsVerificationTimeoutHours(), $config->getMfsVerificationReminderHours() + 1);
+    }
+
+    /**
+     * Orders whose bKash/Nagad payment has waited for an admin's check for at least $timeoutHours.
+     *
+     * @return Builder<Order>
+     */
+    public static function overdueOrders(int $timeoutHours): Builder
+    {
+        return Order::where('payment_status_id', PaymentStatus::where('slug', 'awaiting_verification')->value('id'))
+            ->where('created_at', '<=', now()->subHours($timeoutHours));
     }
 }
