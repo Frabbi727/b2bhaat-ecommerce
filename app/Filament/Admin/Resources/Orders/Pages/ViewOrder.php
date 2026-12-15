@@ -25,6 +25,7 @@ class ViewOrder extends ViewRecord
                 OrdersTable::resendInvoiceSmsAction(),
                 OrdersTable::rejectPaymentAction(),
                 OrdersTable::cancelParcelAction(),
+                OrdersTable::recallParcelAction(),
             ])
                 ->label('More')
                 ->button()

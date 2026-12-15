@@ -12,6 +12,7 @@ use App\Models\SubOrder;
 use App\Services\Formatting\DisplayDate;
 use App\Services\Formatting\Money;
 use App\Services\Orders\ParcelCancellationService;
+use App\Services\Orders\ParcelRecallService;
 use App\Services\Payments\PaymentVerificationService;
 use App\Services\Sms\OrderNotificationService;
 use DomainException;
@@ -28,6 +29,7 @@ use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 
 class OrdersTable
 {
@@ -195,6 +197,68 @@ class OrdersTable
                     ->warning()
                     ->send();
             });
+    }
+
+    /**
+     * A parcel that has left the seller can't be cancelled, so the admin recalls it. The buyer is told, but money and
+     * stock stay put until the parcel is recorded as Returned.
+     */
+    public static function recallParcelAction(): Action
+    {
+        $recallable = fn (Order $record) => self::recallableParcels($record);
+
+        return Action::make('recallParcel')
+            ->label('Recall parcel')
+            ->icon(Heroicon::OutlinedArrowUturnLeft)
+            ->color('warning')
+            ->visible(fn (Order $record): bool => $recallable($record)->isNotEmpty())
+            ->modalHeading('Recall a parcel from delivery?')
+            ->modalDescription('The buyer is told the parcel is cancelled and on its way back. Nothing is refunded and no stock goes back until you record the parcel as Returned.')
+            ->modalSubmitActionLabel('Recall parcel')
+            ->schema([
+                Select::make('sub_order_id')
+                    ->label('Parcel')
+                    ->options(fn (Order $record): array => $recallable($record)
+                        ->mapWithKeys(fn (SubOrder $subOrder): array => [$subOrder->id => "#{$subOrder->sub_order_number} · ".($subOrder->seller?->sellerProfile?->store_name ?? $subOrder->seller?->name).' · '.Money::taka($subOrder->subtotal)])
+                        ->all())
+                    ->default(fn (Order $record): ?int => $recallable($record)->count() === 1 ? $recallable($record)->first()->id : null)
+                    ->required(),
+                TextInput::make('reason')
+                    ->label('Reason (sent to the buyer)')
+                    ->required()
+                    ->maxLength(120),
+            ])
+            ->action(function (Order $record, array $data): void {
+                $subOrder = $record->subOrders()->whereKey($data['sub_order_id'])->firstOrFail();
+
+                try {
+                    app(ParcelRecallService::class)->request($subOrder, auth()->user(), trim((string) $data['reason']));
+                } catch (DomainException $exception) {
+                    Notification::make()->title('Parcel not recalled')->body($exception->getMessage())->danger()->send();
+
+                    return;
+                }
+
+                Notification::make()
+                    ->title("Parcel #{$subOrder->sub_order_number} recalled")
+                    ->body('The buyer was told. Record the parcel as Returned when it is back with the seller.')
+                    ->success()
+                    ->send();
+            });
+    }
+
+    /**
+     * Dispatched parcels of the order that have no open recall.
+     *
+     * @return Collection<int, SubOrder>
+     */
+    public static function recallableParcels(Order $order): Collection
+    {
+        return $order->subOrders()
+            ->whereHas('fulfillmentStatus', fn (Builder $query) => $query->whereIn('slug', SubOrder::RECALLABLE_STATUSES))
+            ->where(fn (Builder $query) => $query->whereNull('recall_requested_at')->orWhereNotNull('recall_closed_at'))
+            ->with('seller.sellerProfile')
+            ->get();
     }
 
     /**

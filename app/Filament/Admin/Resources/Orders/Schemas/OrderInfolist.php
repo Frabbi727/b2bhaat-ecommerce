@@ -89,6 +89,11 @@ class OrderInfolist
                                 ->label('Parcel no.')
                                 ->copyable(),
                         ]),
+                        TextEntry::make('recall_hint')
+                            ->hiddenLabel()
+                            ->state(fn (SubOrder $record): string => "#{$record->sub_order_number} is with ".($record->courier_name ?? 'the seller (self-delivery)').": it can't be cancelled, recall it instead.")
+                            ->visible(fn (SubOrder $record): bool => in_array($record->fulfillmentStatus?->slug, SubOrder::RECALLABLE_STATUSES, true) && ! $record->hasOpenRecall())
+                            ->color('warning'),
                         RepeatableEntry::make('items')
                             ->hiddenLabel()
                             ->table([

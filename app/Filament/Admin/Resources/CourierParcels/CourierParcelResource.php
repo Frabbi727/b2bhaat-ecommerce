@@ -6,6 +6,7 @@ namespace App\Filament\Admin\Resources\CourierParcels;
 
 use App\Exceptions\InvalidStatusTransitionException;
 use App\Filament\Admin\Resources\CourierParcels\Pages\ListCourierParcels;
+use App\Filament\Admin\Support\ParcelRecallTable;
 use App\Filament\Admin\Support\StatusColors;
 use App\Models\SubOrder;
 use App\Services\Logistics\CourierStatusService;
@@ -76,10 +77,15 @@ class CourierParcelResource extends Resource
                 TextColumn::make('tracking_number')->label('Tracking number')->searchable()->copyable()->placeholder('—'),
                 TextColumn::make('fulfillmentStatus.name')->label('Status')->badge()
                     ->color(fn (SubOrder $record): string => StatusColors::fulfillment($record->fulfillmentStatus?->slug)),
+                ParcelRecallTable::badgeColumn(),
                 TextColumn::make('order.shipping_address.city')->label('District'),
                 TextColumn::make('updated_at')->label('Last update')->since()->sortable(),
             ])
+            ->filters([
+                ParcelRecallTable::filter(),
+            ])
             ->recordActions([
+                ParcelRecallTable::withdrawAction(),
                 Action::make('recordCourierUpdate')
                     ->label('Record update')
                     ->button()

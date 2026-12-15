@@ -7,6 +7,7 @@ namespace App\Filament\Admin\Resources\SelfDeliveries;
 use App\Exceptions\InsufficientStockException;
 use App\Exceptions\InvalidStatusTransitionException;
 use App\Filament\Admin\Resources\SelfDeliveries\Pages\ListSelfDeliveries;
+use App\Filament\Admin\Support\ParcelRecallTable;
 use App\Filament\Admin\Support\StatusColors;
 use App\Models\SubOrder;
 use App\Models\User;
@@ -105,6 +106,7 @@ class SelfDeliveryResource extends Resource
                     ->color(fn (string $state): string => $state === 'COD' ? 'warning' : 'success'),
                 TextColumn::make('fulfillmentStatus.name')->label('Status')->badge()
                     ->color(fn (SubOrder $record): string => StatusColors::fulfillment($record->fulfillmentStatus?->slug)),
+                ParcelRecallTable::badgeColumn(),
                 TextColumn::make('request')->label('Waiting request')->badge()->color('warning')
                     ->state(fn (SubOrder $record): ?string => $record->hasWaitingDeliveryRequest() ? $record->deliveryRequestLabel() : null)
                     ->description(fn (SubOrder $record): ?string => $record->hasWaitingDeliveryRequest()
@@ -120,7 +122,11 @@ class SelfDeliveryResource extends Resource
                 TextColumn::make('auto_confirm_after')->label('Counts as delivered')->dateTime('d M Y')->placeholder('—')->toggleable(),
                 TextColumn::make('created_at')->label('Ordered')->since()->sortable()->toggleable(isToggledHiddenByDefault: true),
             ])
+            ->filters([
+                ParcelRecallTable::filter(),
+            ])
             ->recordActions([
+                ParcelRecallTable::withdrawAction(),
                 Action::make('approveRequest')
                     ->label('Approve')
                     ->button()
