@@ -7,6 +7,7 @@ namespace App\Services\Support;
 use App\Console\Commands\AlertUnshippedParcelsCommand;
 use App\Console\Commands\ExpireUnverifiedPaymentsCommand;
 use App\Console\Commands\ReleaseDeliveredEscrowCommand;
+use App\Jobs\SendSmsJob;
 use App\Models\FulfillmentStatus;
 use App\Models\Order;
 use App\Models\OrderStatus;
@@ -15,8 +16,14 @@ use App\Models\SubOrder;
 use App\Services\Orders\OrderStatusReconciler;
 use App\Services\Settings\StoreConfigurationService;
 use Carbon\CarbonInterface;
+use Carbon\CarbonInterval;
+use DomainException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Throwable;
 
 /**
  * The admin "Needs Attention" list: orders and parcels that a cron command or an admin should have dealt with by now.
@@ -34,6 +41,12 @@ class NeedsAttentionService
 
     /** Orders not updated for this many days are not checked for a status mismatch. */
     private const MISMATCH_LOOKBACK_DAYS = 180;
+
+    /** Cache key the scheduler heartbeat (routes/console.php) writes every minute. */
+    public const HEARTBEAT_KEY = 'scheduler:last-run';
+
+    /** Minutes the scheduler may stay silent, or the oldest queued job may wait, before it is flagged. */
+    public const STALE_MINUTES = 10;
 
     public function __construct(private readonly StoreConfigurationService $config) {}
 
@@ -56,6 +69,118 @@ class NeedsAttentionService
     public function count(): int
     {
         return $this->stuckItems()->count();
+    }
+
+    /**
+     * How long the scheduler has been silent, or null while it is healthy. A heartbeat that was never written counts as
+     * silent for 999 days.
+     */
+    public function schedulerSilentFor(): ?CarbonInterval
+    {
+        $lastRun = Cache::get(self::HEARTBEAT_KEY);
+
+        if (! is_string($lastRun)) {
+            return CarbonInterval::days(999);
+        }
+
+        try {
+            $since = Carbon::parse($lastRun);
+        } catch (Throwable) {
+            return CarbonInterval::days(999);
+        }
+
+        return $since->lte(now()->subMinutes(self::STALE_MINUTES))
+            ? CarbonInterval::seconds((int) $since->diffInSeconds(now()))->cascade()
+            : null;
+    }
+
+    /**
+     * Age of the oldest waiting job, or null when the queue is empty or moving.
+     */
+    public function oldestQueuedJobAge(): ?CarbonInterval
+    {
+        $oldest = DB::table('jobs')->min('created_at');
+
+        if ($oldest === null) {
+            return null;
+        }
+
+        $since = Carbon::createFromTimestamp((int) $oldest);
+
+        return $since->lte(now()->subMinutes(self::STALE_MINUTES))
+            ? CarbonInterval::seconds((int) $since->diffInSeconds(now()))->cascade()
+            : null;
+    }
+
+    /**
+     * @return Collection<int, array{uuid: string, job: string, failed_at: Carbon, error: string, retryable: bool}>
+     */
+    public function failedJobs(): Collection
+    {
+        return DB::table('failed_jobs')
+            ->orderByDesc('failed_at')
+            ->get(['uuid', 'payload', 'exception', 'failed_at'])
+            ->map(function (object $row): array {
+                $payload = json_decode((string) $row->payload, true);
+                $payload = is_array($payload) ? $payload : null;
+
+                return [
+                    'uuid' => $row->uuid,
+                    'job' => is_string($payload['displayName'] ?? null) ? $payload['displayName'] : 'Unreadable job',
+                    'failed_at' => Carbon::parse($row->failed_at),
+                    'error' => strtok((string) $row->exception, "\n") ?: 'Unknown error',
+                    'retryable' => $payload !== null && $this->isRetryable($payload),
+                ];
+            });
+    }
+
+    /**
+     * @throws DomainException when the job is unknown or must not be replayed.
+     */
+    public function retryFailedJob(string $uuid): void
+    {
+        $failed = $this->failedJobs()->firstWhere('uuid', $uuid);
+
+        if ($failed === null) {
+            throw new DomainException('That failed job no longer exists.');
+        }
+
+        if (! $failed['retryable']) {
+            throw new DomainException('This job cannot be retried: a login code would arrive long after it expired.');
+        }
+
+        Artisan::call('queue:retry', ['id' => [$uuid]]);
+    }
+
+    public function forgetFailedJob(string $uuid): void
+    {
+        Artisan::call('queue:forget', ['id' => $uuid]);
+    }
+
+    /**
+     * A one-time-password SMS is never replayed, and a payload that cannot be read is not trusted. Only SendSmsJob is
+     * unserialized, because the payload comes from the database.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    private function isRetryable(array $payload): bool
+    {
+        if (($payload['displayName'] ?? null) !== SendSmsJob::class) {
+            return true;
+        }
+
+        $command = $payload['data']['command'] ?? null;
+        if (! is_string($command)) {
+            return false;
+        }
+
+        try {
+            $job = unserialize($command, ['allowed_classes' => [SendSmsJob::class]]);
+        } catch (Throwable) {
+            return false;
+        }
+
+        return $job instanceof SendSmsJob && ! str_starts_with($job->purpose, 'otp_');
     }
 
     /**

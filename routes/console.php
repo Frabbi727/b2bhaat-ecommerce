@@ -1,8 +1,13 @@
 <?php
 
+use App\Services\Support\NeedsAttentionService;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schedule;
+
+// The Needs Attention page reads this to tell whether the cron entry is running at all
+Schedule::call(fn () => Cache::put(NeedsAttentionService::HEARTBEAT_KEY, now()->toIso8601String()))->everyMinute()->name('scheduler-heartbeat')->onOneServer();
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
