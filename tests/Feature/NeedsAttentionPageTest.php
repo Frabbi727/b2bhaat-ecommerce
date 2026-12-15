@@ -119,13 +119,24 @@ class NeedsAttentionPageTest extends TestCase
     public function test_badge_is_cached_until_an_action_forgets_it(): void
     {
         $this->actAsAdmin();
-        $this->assertNull(NeedsAttention::getNavigationBadge());
-
         $order = $this->mismatchedOrder();
-        $this->assertNull(NeedsAttention::getNavigationBadge());
+
+        Cache::put(NeedsAttention::BADGE_CACHE_KEY, 99);
+        $this->assertSame('99', NeedsAttention::getNavigationBadge());
 
         Livewire::test(NeedsAttention::class)->call('fixStatus', $order->id);
+
+        $this->assertFalse(Cache::has(NeedsAttention::BADGE_CACHE_KEY));
         $this->assertNull(NeedsAttention::getNavigationBadge());
+    }
+
+    public function test_fix_status_on_missing_order_shows_danger_notification(): void
+    {
+        $this->actAsAdmin();
+
+        Livewire::test(NeedsAttention::class)
+            ->call('fixStatus', 999999)
+            ->assertNotified('Status not re-synced');
     }
 
     public function test_retry_button_hidden_for_otp_job(): void

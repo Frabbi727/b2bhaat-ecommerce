@@ -17,7 +17,9 @@ use DomainException;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Support\Icons\Heroicon;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use UnitEnum;
 
 class NeedsAttention extends Page
@@ -79,7 +81,11 @@ class NeedsAttention extends Page
     public function fixStatus(int $orderId): void
     {
         try {
-            app(OrderStatusReconciler::class)->reconcile(Order::findOrFail($orderId));
+            DB::transaction(fn () => app(OrderStatusReconciler::class)->reconcile(Order::findOrFail($orderId)));
+        } catch (ModelNotFoundException) {
+            Notification::make()->title('Status not re-synced')->body('That order no longer exists.')->danger()->send();
+
+            return;
         } catch (DomainException $exception) {
             Notification::make()->title('Status not re-synced')->body($exception->getMessage())->danger()->send();
 
