@@ -115,10 +115,11 @@ class NeedsAttentionService
     /**
      * @return Collection<int, array{uuid: string, job: string, failed_at: Carbon, error: string, retryable: bool}>
      */
-    public function failedJobs(): Collection
+    public function failedJobs(?int $limit = null): Collection
     {
         return DB::table('failed_jobs')
             ->orderByDesc('failed_at')
+            ->when($limit !== null, fn ($query) => $query->limit($limit))
             ->get(['uuid', 'payload', 'exception', 'failed_at'])
             ->map(function (object $row): array {
                 $payload = json_decode((string) $row->payload, true);
