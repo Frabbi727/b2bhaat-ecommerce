@@ -181,7 +181,7 @@ class NeedsAttentionService
             return false;
         }
 
-        return $job instanceof SendSmsJob && ! str_starts_with($job->purpose, 'otp_');
+        return $job instanceof SendSmsJob && isset($job->purpose) && ! str_starts_with($job->purpose, 'otp_');
     }
 
     /**

@@ -256,7 +256,7 @@ class OrdersTable
     {
         return $order->subOrders()
             ->whereHas('fulfillmentStatus', fn (Builder $query) => $query->whereIn('slug', SubOrder::RECALLABLE_STATUSES))
-            ->where(fn (Builder $query) => $query->whereNull('recall_requested_at')->orWhereNotNull('recall_closed_at'))
+            ->withoutOpenRecall()
             ->with('seller.sellerProfile')
             ->get();
     }

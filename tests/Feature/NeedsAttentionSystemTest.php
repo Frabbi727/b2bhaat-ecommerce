@@ -89,6 +89,23 @@ class NeedsAttentionSystemTest extends TestCase
         $this->assertSame('RuntimeException: gateway down in /app/Foo.php:10', $jobs[$normal]['error']);
     }
 
+    public function test_failed_job_with_uninitialized_purpose_is_listed_not_retryable(): void
+    {
+        $uuid = $this->insertFailedJob('order_status_update');
+        $row = DB::table('failed_jobs')->where('uuid', $uuid)->first();
+        $payload = json_decode($row->payload, true);
+        $command = $payload['data']['command'];
+        $stripped = preg_replace('/s:7:"purpose";s:\d+:"[^"]*";/', '', $command, 1, $count);
+        $this->assertSame(1, $count);
+        $stripped = preg_replace_callback('/^(O:\d+:"[^"]+":)(\d+)(:\{)/', fn (array $m): string => $m[1].((int) $m[2] - 1).$m[3], $stripped);
+        $payload['data']['command'] = $stripped;
+        DB::table('failed_jobs')->where('uuid', $uuid)->update(['payload' => json_encode($payload)]);
+
+        $jobs = $this->service()->failedJobs()->keyBy('uuid');
+
+        $this->assertFalse($jobs[$uuid]['retryable']);
+    }
+
     public function test_retry_refuses_otp_job(): void
     {
         $uuid = $this->insertFailedJob('otp_login');

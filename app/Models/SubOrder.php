@@ -184,6 +184,15 @@ class SubOrder extends Model
         return $query->whereNotNull('recall_requested_at')->whereNull('recall_closed_at');
     }
 
+    /**
+     * @param  Builder<SubOrder>  $query
+     * @return Builder<SubOrder>
+     */
+    public function scopeWithoutOpenRecall(Builder $query): Builder
+    {
+        return $query->whereNot(fn (Builder $inner) => $inner->withOpenRecall());
+    }
+
     /** A self-delivered parcel still on its way: the buyer, the seller or the admin can still close it. */
     public function isOpenSelfDelivery(): bool
     {

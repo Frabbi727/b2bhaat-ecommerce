@@ -163,7 +163,7 @@ class NeedsAttention extends Page
         return match ($action) {
             'open_order' => OrderResource::getUrl('view', ['record' => $orderId]),
             'open_courier' => CourierParcelResource::getUrl('index', ['filters' => ['recall_requested' => ['isActive' => true]]]),
-            'open_self_delivery' => SelfDeliveryResource::getUrl('index'),
+            'open_self_delivery' => SelfDeliveryResource::getUrl('index', ['filters' => ['recall_requested' => ['isActive' => true]]]),
             'open_refunds' => RefundResource::getUrl('index'),
             default => null,
         };
