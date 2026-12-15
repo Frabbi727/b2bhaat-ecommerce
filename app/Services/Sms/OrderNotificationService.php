@@ -302,6 +302,26 @@ class OrderNotificationService
     }
 
     /**
+     * Parcel recall: B2Bhaat has pulled a parcel back from the courier, so tell the seller it is coming back.
+     */
+    public function sendParcelRecallToSeller(SubOrder $subOrder): bool
+    {
+        $phone = $subOrder->seller?->phone;
+        if (! $phone || ! PhoneNormalizer::isValid($phone)) {
+            return false;
+        }
+
+        $message = $this->render('seller_parcel_recalled', [
+            'order_number' => $subOrder->sub_order_number,
+            'store_name' => $this->storeName(),
+        ], 'Order #{order_number} on {store_name} was cancelled by B2Bhaat while with the courier. It is coming back to you: please receive it and tell us when it arrives.');
+
+        SendSmsJob::dispatch(PhoneNormalizer::normalize($phone), $message, 'seller_parcel_recalled', bypassDeduplication: true);
+
+        return true;
+    }
+
+    /**
      * Tell a wholesale applicant whether their business account was approved.
      */
     public function sendWholesaleDecision(User $user): bool
