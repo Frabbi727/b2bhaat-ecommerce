@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Accounting;
 
 use App\Enums\Accounting\JournalEntryStatus;
+use App\Filament\Admin\Resources\SelfDeliveries\SelfDeliveryResource;
 use App\Models\Refund;
 use App\Models\SellerInvoice;
 use App\Models\SellerProfile;
@@ -161,6 +162,7 @@ class MoneyOverviewService
                 'total' => $this->sum($oldCourierCash->pluck('amount')->all()),
                 'oldest' => $oldCourierCash->isEmpty() ? null : Carbon::parse($oldCourierCash->min('delivered_on'))->format('d M Y'),
             ],
+            'self_delivery_requests' => SelfDeliveryResource::waitingRequestCount(),
             'last_check' => Cache::get(self::LAST_CHECK_CACHE_KEY),
         ];
     }

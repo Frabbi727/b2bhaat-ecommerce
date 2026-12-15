@@ -20,6 +20,9 @@ Schedule::command('payments:expire-unverified')->hourly()->withoutOverlapping()-
 // AR-16: remind sellers and admins about COD/paid parcels still not shipped after the set number of days
 Schedule::command('orders:alert-unshipped-parcels')->dailyAt('10:00')->timezone(config('app.display_timezone'))->withoutOverlapping()->onOneServer();
 
+// Self-delivered parcels the seller never confirmed: remind the buyer, then count silent ones as delivered (commission charged)
+Schedule::command('orders:close-silent-self-deliveries')->dailyAt('10:30')->timezone(config('app.display_timezone'))->withoutOverlapping()->onOneServer();
+
 // Automatically synchronize flash sale campaign statuses every minute
 Schedule::command('flash-sales:sync-statuses')->everyMinute()->withoutOverlapping()->onOneServer();
 

@@ -41,7 +41,40 @@ class SubOrder extends Model
         'is_self_delivered',
         'handover_code',
         'handover_confirmed_at',
+        'delivery_confirmed_by',
+        'self_delivery_reminded_at',
+        'auto_confirm_after',
+        'delivery_request_type',
+        'delivery_request_at',
+        'delivery_request_note',
+        'delivery_request_decision',
+        'delivery_request_decided_at',
+        'delivery_request_decided_by',
+        'delivery_request_decision_note',
     ];
+
+    /** Self-delivered parcel states still with the seller's driver: not yet delivered or returned. */
+    public const OPEN_SELF_DELIVERY_STATUSES = ['shipped', 'in_transit', 'out_for_delivery'];
+
+    /** How a self-delivered parcel was confirmed as delivered. Null on parcels delivered before 2026-12-15. */
+    public const CONFIRMED_BY_CODE = 'code';
+
+    public const CONFIRMED_BY_BUYER = 'buyer';
+
+    public const CONFIRMED_BY_AUTO = 'auto';
+
+    public const CONFIRMED_BY_ADMIN = 'admin';
+
+    /** A delivery request waiting for an admin decision. */
+    public const REQUEST_BUYER_NOT_RECEIVED = 'buyer_not_received';
+
+    public const REQUEST_SELLER_BUYER_REFUSED = 'seller_buyer_refused';
+
+    public const DECISION_APPROVED = 'approved';
+
+    public const DECISION_REJECTED = 'rejected';
+
+    public const DECISION_CLOSED_BY_BUYER = 'closed_by_buyer';
 
     protected static function booted(): void
     {
@@ -80,6 +113,11 @@ class SubOrder extends Model
             'cancelled_at' => 'datetime',
             'unshipped_alerted_at' => 'datetime',
             'cancelled_by_user_id' => 'integer',
+            'self_delivery_reminded_at' => 'datetime',
+            'auto_confirm_after' => 'datetime',
+            'delivery_request_at' => 'datetime',
+            'delivery_request_decided_at' => 'datetime',
+            'delivery_request_decided_by' => 'integer',
         ];
     }
 
@@ -106,6 +144,39 @@ class SubOrder extends Model
     public function trackingLogs(): HasMany
     {
         return $this->hasMany(OrderTrackingLog::class)->orderBy('logged_at', 'desc');
+    }
+
+    /** A self-delivered parcel still on its way: the buyer, the seller or the admin can still close it. */
+    public function isOpenSelfDelivery(): bool
+    {
+        return $this->is_self_delivered
+            && in_array($this->fulfillmentStatus?->slug, self::OPEN_SELF_DELIVERY_STATUSES, true);
+    }
+
+    /** When the parcel left the seller: its first shipped / in-transit / out-for-delivery tracking entry. */
+    public function dispatchedAt(): ?Carbon
+    {
+        $loggedAt = $this->trackingLogs()
+            ->whereHas('fulfillmentStatus', fn ($status) => $status->whereIn('slug', self::OPEN_SELF_DELIVERY_STATUSES))
+            ->reorder('logged_at', 'asc')
+            ->value('logged_at');
+
+        return $loggedAt !== null ? Carbon::parse($loggedAt) : null;
+    }
+
+    /** A buyer or seller delivery request is waiting for an admin decision (it pauses the automatic close). */
+    public function hasWaitingDeliveryRequest(): bool
+    {
+        return $this->delivery_request_type !== null && $this->delivery_request_decision === null;
+    }
+
+    public function deliveryRequestLabel(): ?string
+    {
+        return match ($this->delivery_request_type) {
+            self::REQUEST_BUYER_NOT_RECEIVED => 'Buyer: not received',
+            self::REQUEST_SELLER_BUYER_REFUSED => 'Seller: buyer refused',
+            default => null,
+        };
     }
 
     /**

@@ -10,6 +10,7 @@ use App\Filament\Admin\Resources\SellerProfiles\SellerProfileResource;
 use App\Filament\Admin\Support\SellerDecisionActions;
 use App\Models\SellerAdminNote;
 use App\Models\SellerProfile;
+use App\Models\SubOrder;
 use App\Services\Accounting\SellerMoneyService;
 use App\Services\Monetization\SellerTermsSummary;
 use App\Services\Sellers\SellerStatusLine;
@@ -249,6 +250,29 @@ class ViewSellerProfile extends ViewRecord
         [$from, $to] = $this->resolvedRange();
 
         return app(SellerMoneyService::class)->periodFigures((int) $this->getRecord()->user_id, $from, $to);
+    }
+
+    /**
+     * How this seller uses self-delivery, for the admin's judgement (no automatic penalties).
+     *
+     * @return array{delivered: int, open: int, auto_closed: int, refusals: int, refusals_approved: int, not_received: int, waiting: int, recent_refusals: int}
+     */
+    public function getSelfDeliveryRecord(): array
+    {
+        $parcels = SubOrder::where('seller_id', $this->getRecord()->user_id)->where('is_self_delivered', true);
+        $withStatus = fn (array $slugs) => (clone $parcels)->whereHas('fulfillmentStatus', fn ($status) => $status->whereIn('slug', $slugs));
+        $refusals = (clone $parcels)->where('delivery_request_type', SubOrder::REQUEST_SELLER_BUYER_REFUSED);
+
+        return [
+            'delivered' => $withStatus(['delivered'])->count(),
+            'open' => $withStatus(SubOrder::OPEN_SELF_DELIVERY_STATUSES)->count(),
+            'auto_closed' => (clone $parcels)->where('delivery_confirmed_by', SubOrder::CONFIRMED_BY_AUTO)->count(),
+            'refusals' => (clone $refusals)->count(),
+            'refusals_approved' => (clone $refusals)->where('delivery_request_decision', SubOrder::DECISION_APPROVED)->count(),
+            'recent_refusals' => (clone $refusals)->where('delivery_request_at', '>=', now()->subDays(30))->count(),
+            'not_received' => (clone $parcels)->where('delivery_request_type', SubOrder::REQUEST_BUYER_NOT_RECEIVED)->count(),
+            'waiting' => (clone $parcels)->whereNotNull('delivery_request_type')->whereNull('delivery_request_decision')->count(),
+        ];
     }
 
     /**

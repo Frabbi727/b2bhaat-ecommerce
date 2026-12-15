@@ -8,6 +8,7 @@ use App\Models\SubOrder;
 use App\Services\Formatting\DisplayDate;
 use App\Services\Logistics\CourierBookingService;
 use App\Services\Logistics\CourierStatusService;
+use App\Services\Logistics\SelfDeliveryResolutionService;
 use App\Services\Logistics\SelfDeliveryService;
 use App\Services\Orders\ParcelCancellationService;
 use DomainException;
@@ -315,7 +316,8 @@ class SubOrdersTable
             // 6. Factory Direct Fleet Dispatch (Decision D5)
             Action::make('dispatchFactoryFleet')
                 ->label('Deliver Myself')
-                ->modalDescription('Use this when you or your own delivery person takes the parcel (no courier). The customer gets a 6-digit code by SMS and gives it to the delivery person after receiving the parcel.')
+                ->modalDescription(fn (SubOrder $record): string => 'Use this when you or your own delivery person takes the parcel (no courier). The customer gets a 6-digit code by SMS and gives it to the delivery person after receiving the parcel.'
+                    .(($record->order?->paymentMethod?->slug === 'cod' && ($blocked = app(SelfDeliveryService::class)->cashSelfDeliveryBlockReason($record->seller_id))) ? "\n\nNot available now: {$blocked}" : ''))
                 ->icon('heroicon-o-truck')
                 ->color('gray')
                 ->visible(fn (SubOrder $record) => $record->isClearedForDispatch() && ! $record->is_self_delivered && in_array($record->fulfillmentStatus?->slug, ['unfulfilled', 'processing']))
@@ -361,7 +363,7 @@ class SubOrdersTable
                 ->label('Resend Code to Customer')
                 ->icon('heroicon-o-chat-bubble-left-ellipsis')
                 ->color('gray')
-                ->visible(fn (SubOrder $record) => $record->is_self_delivered && $record->fulfillmentStatus?->slug !== 'delivered')
+                ->visible(fn (SubOrder $record) => $record->isOpenSelfDelivery())
                 ->requiresConfirmation()
                 ->modalDescription('The customer gets their 6-digit delivery code by SMS again.')
                 ->action(function (SubOrder $record): void {
@@ -381,7 +383,7 @@ class SubOrdersTable
                 ->label('Confirm Handover Code')
                 ->icon('heroicon-o-key')
                 ->color('success')
-                ->visible(fn (SubOrder $record) => $record->is_self_delivered && $record->fulfillmentStatus?->slug !== 'delivered')
+                ->visible(fn (SubOrder $record) => $record->isOpenSelfDelivery())
                 ->schema([
                     TextInput::make('handover_code')
                         ->label('6-Digit Customer Handover Code')
@@ -413,6 +415,32 @@ class SubOrdersTable
                             ->danger()
                             ->send();
                     }
+                }),
+
+            // The buyer refused the parcel at the door: a request for admin, never a direct return (admin has the last call)
+            Action::make('reportBuyerRefused')
+                ->label('Buyer Refused')
+                ->icon('heroicon-o-hand-raised')
+                ->color('warning')
+                ->visible(fn (SubOrder $record) => $record->isOpenSelfDelivery() && ! $record->hasWaitingDeliveryRequest())
+                ->modalDescription('B2Bhaat checks with the customer and decides. Until then the parcel is not counted as delivered. The customer gets an SMS and can say they did receive it.')
+                ->schema([
+                    Textarea::make('note')
+                        ->label('What happened?')
+                        ->placeholder('e.g. Customer refused at the door on 15 Dec, said the size was wrong')
+                        ->maxLength(500)
+                        ->required(),
+                ])
+                ->action(function (SubOrder $record, array $data): void {
+                    try {
+                        app(SelfDeliveryResolutionService::class)->reportRefusedBySeller($record, $data['note']);
+                    } catch (\Exception $exception) {
+                        Notification::make()->title('Not sent')->body($exception->getMessage())->danger()->send();
+
+                        return;
+                    }
+
+                    Notification::make()->title('Sent to B2Bhaat for review')->body('Bring the parcel back. You will get an SMS with the decision.')->success()->send();
                 }),
 
             // 6. Automated Courier Pickup Booking

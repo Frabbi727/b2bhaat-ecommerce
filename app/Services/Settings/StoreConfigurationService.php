@@ -202,6 +202,27 @@ class StoreConfigurationService
         return max(1, (int) $this->get('unshipped_parcel_alert_days', 3));
     }
 
+    /** Days after a seller dispatches a parcel themselves before the buyer is asked whether it arrived. */
+    public function getSelfDeliveryReminderDays(): int
+    {
+        return max(1, (int) $this->get('self_delivery_reminder_days', 3));
+    }
+
+    /**
+     * Days after dispatch before a self-delivered parcel nobody reported a problem with counts as delivered (and the
+     * seller is charged the commission). Always later than the reminder.
+     */
+    public function getSelfDeliveryAutoConfirmDays(): int
+    {
+        return max($this->getSelfDeliveryReminderDays() + 1, (int) $this->get('self_delivery_auto_confirm_days', 7));
+    }
+
+    /** A seller owing more than this can't deliver cash-on-delivery parcels themselves. 0 = no amount limit. */
+    public function getSelfDeliveryMaxOwed(): float
+    {
+        return max(0.0, (float) $this->get('self_delivery_max_owed', 5000));
+    }
+
     /**
      * Check if customers can place orders without logged-in accounts.
      */

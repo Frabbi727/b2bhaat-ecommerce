@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Logistics;
 
+use App\Exceptions\InsufficientStockException;
 use App\Exceptions\InvalidStatusTransitionException;
 use App\Models\FulfillmentStatus;
 use App\Models\Order;
@@ -72,6 +73,9 @@ class CourierStatusService
      * $adminOverride: an admin recording what the courier panel shows (with a note) may record a return after the
      * return window; nobody may ship or deliver a parcel whose payment isn't cleared.
      *
+     * $buyerPaidForParcel false (only with a return): the parcel never reached the buyer and no cash changed hands, so
+     * nobody is refunded (a self-delivered COD parcel the buyer refused or never got).
+     *
      * @throws InvalidStatusTransitionException when the parcel can't move to that status
      * @throws DomainException when the payment isn't cleared, or a late return isn't recorded by an admin
      */
@@ -83,8 +87,9 @@ class CourierStatusService
         ?string $description = null,
         ?Carbon $timestamp = null,
         bool $adminOverride = false,
+        bool $buyerPaidForParcel = true,
     ): void {
-        DB::transaction(function () use ($subOrder, $statusSlug, $hubLocation, $title, $description, $timestamp, $adminOverride) {
+        DB::transaction(function () use ($subOrder, $statusSlug, $hubLocation, $title, $description, $timestamp, $adminOverride, $buyerPaidForParcel) {
             // Order before parcel, as everywhere else (Wave 1 review M-1).
             Order::whereKey($subOrder->parent_order_id)->lockForUpdate()->first();
 
@@ -138,8 +143,47 @@ class CourierStatusService
 
             // Lifecycle event: Returned (RTO / Refusal)
             if ($statusSlug === 'returned') {
-                $this->handleReturnedConsignment($subOrder);
+                $this->handleReturnedConsignment($subOrder, $buyerPaidForParcel);
             }
+        });
+    }
+
+    /**
+     * An admin found that a self-delivered parcel recorded as returned did reach the buyer. Its items leave stock
+     * again and it is settled as delivered (for COD: the seller is charged the commission). The only move out of
+     * "returned"; the caller decides who may use it.
+     *
+     * @throws InsufficientStockException when the returned items were sold again meanwhile (adjust stock first)
+     */
+    public function redeliverReturnedSelfDelivery(SubOrder $subOrder, string $title, string $description): void
+    {
+        DB::transaction(function () use ($subOrder, $title, $description): void {
+            Order::whereKey($subOrder->parent_order_id)->lockForUpdate()->first();
+            $subOrder = SubOrder::whereKey($subOrder->getKey())->lockForUpdate()->with(['fulfillmentStatus', 'items', 'order.paymentMethod', 'order.paymentStatus'])->firstOrFail();
+
+            if (! $subOrder->is_self_delivered || $subOrder->fulfillmentStatus?->slug !== 'returned') {
+                throw new DomainException("Parcel #{$subOrder->sub_order_number} is not a returned self-delivered parcel.");
+            }
+
+            $stockItems = $subOrder->items->filter(fn ($item) => $item->variation_id)
+                ->map(fn ($item): array => ['variation_id' => $item->variation_id, 'quantity' => $item->quantity])->values()->all();
+            if ($stockItems !== []) {
+                StockMovementContext::run(StockMovement::REASON_ADJUSTMENT, $subOrder, fn () => $this->stockReservationService->reserveStock($stockItems), 'Return reversed by admin: the parcel was delivered');
+            }
+
+            $deliveredStatus = FulfillmentStatus::where('slug', 'delivered')->firstOrFail();
+            $subOrder->update(['fulfillment_status_id' => $deliveredStatus->id]);
+
+            OrderTrackingLog::create([
+                'sub_order_id' => $subOrder->id,
+                'fulfillment_status_id' => $deliveredStatus->id,
+                'title' => $title,
+                'description' => $description,
+                'hub_location' => 'Admin review',
+                'logged_at' => now(),
+            ]);
+
+            $this->handleDeliveredSettlement($subOrder);
         });
     }
 
@@ -199,7 +243,7 @@ class CourierStatusService
         return $deliveredAt !== null && $deliveredAt->copy()->addHours($this->returnWindowHours())->isPast();
     }
 
-    protected function handleReturnedConsignment(SubOrder $subOrder): void
+    protected function handleReturnedConsignment(SubOrder $subOrder, bool $buyerPaidForParcel = true): void
     {
         // Review R-1: the whole parcel is back and refunded below, so a return still waiting for the seller is
         // settled by this one and must never be approved on top of it
@@ -239,14 +283,40 @@ class CourierStatusService
         }
 
         // 2. Undo the seller side: refund the hold, or reverse an already released credit
-        $this->escrowLedgerService->reverseReturnedSubOrder($subOrder, 'Returned to origin (RTO) by courier service');
+        $this->escrowLedgerService->reverseReturnedSubOrder($subOrder, 'Returned to origin (RTO) by courier service', $buyerPaidForParcel);
 
         // 3. A paid buyer is owed this consignment back (final review I3); before the parent flips to "refunded"
-        $this->refundRecorder->recordIfPaid($subOrder, 'Returned to origin (RTO) by courier service');
+        if ($buyerPaidForParcel) {
+            $this->refundRecorder->recordIfPaid($subOrder, 'Returned to origin (RTO) by courier service');
+        } else {
+            $this->markCodOrderUnpaidIfNothingDelivered($subOrder);
+        }
 
         // 4. The order's status follows its parcels (ORD-1)
         if ($subOrder->order) {
             $this->statusReconciler->reconcile($subOrder->order);
+        }
+    }
+
+    /**
+     * A self-delivered COD parcel came back without the buyer paying. Delivery had marked the whole order paid; if no
+     * other parcel of it was delivered, no cash was collected at all, so the order goes back to unpaid.
+     */
+    protected function markCodOrderUnpaidIfNothingDelivered(SubOrder $subOrder): void
+    {
+        $order = $subOrder->order()->with(['paymentMethod', 'paymentStatus'])->first();
+        if (! $order || $order->paymentMethod?->slug !== 'cod' || $order->paymentStatus?->slug !== 'paid') {
+            return;
+        }
+
+        $anotherDelivered = SubOrder::where('parent_order_id', $order->id)
+            ->whereKeyNot($subOrder->id)
+            ->whereHas('fulfillmentStatus', fn ($status) => $status->where('slug', 'delivered'))
+            ->exists();
+
+        $unpaidStatusId = PaymentStatus::where('slug', 'unpaid')->value('id');
+        if (! $anotherDelivered && $unpaidStatusId) {
+            $order->update(['payment_status_id' => $unpaidStatusId]);
         }
     }
 

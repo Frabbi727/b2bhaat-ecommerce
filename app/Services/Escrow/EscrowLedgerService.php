@@ -301,10 +301,13 @@ class EscrowLedgerService
      * Undo the seller side of a returned sub-order. Still held → refund the hold. Already released → debit the
      * released amount from available balance, which may go negative (the seller then owes it and cannot request a
      * payout until it is recovered). Never touches other orders' money.
+     *
+     * $buyerPaidForParcel false: a self-delivered COD parcel that never reached the buyer, so they handed over no cash
+     * and are owed no refund, even when another parcel of the same order made the order "paid".
      */
-    public function reverseReturnedSubOrder(SubOrder $subOrder, string $reason = 'Return approved'): ?WalletTransaction
+    public function reverseReturnedSubOrder(SubOrder $subOrder, string $reason = 'Return approved', bool $buyerPaidForParcel = true): ?WalletTransaction
     {
-        return DB::transaction(function () use ($subOrder, $reason) {
+        return DB::transaction(function () use ($subOrder, $reason, $buyerPaidForParcel) {
             $wallet = $this->lockWallet($subOrder->seller_id);
             if (! $wallet) {
                 return null;
@@ -328,7 +331,7 @@ class EscrowLedgerService
                     "Commission charge reversed for returned Sub-Order #{$subOrder->sub_order_number}: {$reason}");
 
                 // Item 8: the seller kept the buyer's cash, so the buyer's refund comes out of the seller's balance
-                $refund = $this->buyerRefundForSelfCollected($subOrder, $subOrder->paidAmount());
+                $refund = $buyerPaidForParcel ? $this->buyerRefundForSelfCollected($subOrder, $subOrder->paidAmount()) : 0.0;
                 if ($refund > 0.0) {
                     $wallet->decrement('available_balance', $refund);
                     $wallet->refresh();

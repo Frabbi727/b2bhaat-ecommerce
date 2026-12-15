@@ -91,6 +91,9 @@ class StoreSettings extends Page
             'mfs_verification_reminder_hours' => $service->getMfsVerificationReminderHours(),
             'mfs_verification_timeout_hours' => $service->getMfsVerificationTimeoutHours(),
             'unshipped_parcel_alert_days' => $service->getUnshippedParcelAlertDays(),
+            'self_delivery_reminder_days' => $service->getSelfDeliveryReminderDays(),
+            'self_delivery_auto_confirm_days' => $service->getSelfDeliveryAutoConfirmDays(),
+            'self_delivery_max_owed' => $service->getSelfDeliveryMaxOwed(),
 
             'guest_checkout_enabled' => $service->isGuestCheckoutAllowed(),
             'cancellation_window_hours' => $service->getOrderCancellationWindowHours(),
@@ -463,6 +466,39 @@ class StoreSettings extends Page
                             ->required(),
                     ]),
 
+                Section::make('Sellers who deliver themselves')
+                    ->description('The buyer pays cash to the seller, so the seller owes the platform its commission.')
+                    ->columns(['default' => 1, 'md' => 3])
+                    ->schema([
+                        TextInput::make('self_delivery_reminder_days')
+                            ->label('Ask the buyer if it arrived after')
+                            ->numeric()
+                            ->integer()
+                            ->minValue(1)
+                            ->suffix('days')
+                            ->helperText('Counted from dispatch, if the seller has not entered the delivery code. One SMS per parcel.')
+                            ->required(),
+
+                        TextInput::make('self_delivery_auto_confirm_days')
+                            ->label('Count it as delivered after')
+                            ->numeric()
+                            ->integer()
+                            ->minValue(2)
+                            ->gt('self_delivery_reminder_days')
+                            ->suffix('days')
+                            ->helperText('If nobody reported a problem. The seller is charged the commission. Admins can undo it.')
+                            ->validationMessages(['gt' => 'Must be longer than the reminder time.'])
+                            ->required(),
+
+                        TextInput::make('self_delivery_max_owed')
+                            ->label('Stop cash self-delivery when a seller owes more than')
+                            ->numeric()
+                            ->minValue(0)
+                            ->prefix('৳')
+                            ->helperText('They can still ship by courier. An unpaid commission bill also stops it. 0 = no amount limit.')
+                            ->required(),
+                    ]),
+
                 Section::make('Marketplace fees')
                     ->schema([
                         Toggle::make('monetization_enabled')
@@ -518,6 +554,9 @@ class StoreSettings extends Page
         $service->set('mfs_verification_reminder_hours', (int) $state['mfs_verification_reminder_hours'], 'payments', 'integer');
         $service->set('mfs_verification_timeout_hours', (int) $state['mfs_verification_timeout_hours'], 'payments', 'integer');
         $service->set('unshipped_parcel_alert_days', (int) $state['unshipped_parcel_alert_days'], 'inventory', 'integer');
+        $service->set('self_delivery_reminder_days', (int) $state['self_delivery_reminder_days'], 'logistics', 'integer');
+        $service->set('self_delivery_auto_confirm_days', (int) $state['self_delivery_auto_confirm_days'], 'logistics', 'integer');
+        $service->set('self_delivery_max_owed', (float) $state['self_delivery_max_owed'], 'logistics', 'float');
 
         $service->set('guest_checkout_enabled', (bool) $state['guest_checkout_enabled'], 'checkout', 'boolean');
         $service->set('cancellation_window_hours', (int) $state['cancellation_window_hours'], 'checkout', 'integer');

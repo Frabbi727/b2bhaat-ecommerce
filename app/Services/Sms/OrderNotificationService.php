@@ -188,6 +188,72 @@ class OrderNotificationService
     }
 
     /**
+     * A self-delivered parcel is still not confirmed: ask the buyer whether it arrived, with their tracking link.
+     */
+    public function sendSelfDeliveryArrivalCheck(SubOrder $subOrder, int $closesInDays): bool
+    {
+        return $this->textBuyerAboutSelfDelivery($subOrder, 'self_delivery_arrival_check', [
+            'days' => (string) $closesInDays,
+        ], 'B2Bhaat: did your parcel from {store_name} (order #{order_number}) arrive? Please tap "I received it" or "I didn\'t get it": {tracking_url} If we hear nothing, it counts as delivered in {days} days.');
+    }
+
+    /**
+     * The seller says the buyer refused the parcel at the door: give the buyer the chance to say otherwise.
+     */
+    public function sendSellerReportedRefusal(SubOrder $subOrder): bool
+    {
+        return $this->textBuyerAboutSelfDelivery($subOrder, 'self_delivery_refusal_reported', [],
+            'B2Bhaat: {store_name} says you refused your parcel (order #{order_number}). If you did receive it, tap "I received it": {tracking_url}');
+    }
+
+    /**
+     * An admin decided a delivery request: tell the buyer and the seller the outcome.
+     */
+    public function sendDeliveryRequestDecision(SubOrder $subOrder, bool $countsAsDelivered): void
+    {
+        $outcome = $countsAsDelivered ? 'delivered' : 'returned (not delivered)';
+
+        $this->textBuyerAboutSelfDelivery($subOrder, 'self_delivery_decision_buyer', ['outcome' => $outcome],
+            'B2Bhaat: we reviewed your parcel from {store_name} (order #{order_number}). It is recorded as {outcome}. Details: {tracking_url}');
+
+        $phone = $subOrder->seller?->phone;
+        if (! $phone || ! PhoneNormalizer::isValid($phone)) {
+            return;
+        }
+
+        $message = $this->render('self_delivery_decision_seller', [
+            'order_number' => $subOrder->sub_order_number,
+            'outcome' => $outcome,
+            'seller_orders_url' => SubOrderResource::getUrl('index', panel: 'seller'),
+            'store_name' => $this->storeName(),
+        ], '{store_name}: admin reviewed parcel #{order_number} you delivered yourself. It is recorded as {outcome}: {seller_orders_url}');
+
+        SendSmsJob::dispatch(PhoneNormalizer::normalize($phone), $message, 'self_delivery_decision_seller', bypassDeduplication: true);
+    }
+
+    /**
+     * @param  array<string, string>  $values
+     */
+    private function textBuyerAboutSelfDelivery(SubOrder $subOrder, string $templateKey, array $values, string $fallback): bool
+    {
+        $order = $subOrder->order;
+        $phone = $order ? $this->extractCustomerPhone($order) : null;
+        if (! $order || ! $phone || ! PhoneNormalizer::isValid($phone)) {
+            return false;
+        }
+
+        $message = $this->render($templateKey, $values + [
+            'order_number' => $order->order_number,
+            'store_name' => $subOrder->seller?->sellerProfile?->store_name ?? $this->storeName(),
+            'tracking_url' => route('order.track.token', ['token' => $order->tracking_token]),
+        ], $fallback);
+
+        SendSmsJob::dispatch(PhoneNormalizer::normalize($phone), $message, $templateKey, bypassDeduplication: true);
+
+        return true;
+    }
+
+    /**
      * Tell each seller in the order that they have a parcel to prepare.
      * Called once the order can be fulfilled: at checkout for cash on delivery, after the payment check for mobile wallets.
      */

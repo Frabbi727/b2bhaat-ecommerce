@@ -5,6 +5,7 @@ namespace App\Livewire\Storefront;
 use App\Models\Order;
 use App\Models\ReturnRequest;
 use App\Models\SubOrder;
+use App\Services\Logistics\SelfDeliveryResolutionService;
 use App\Services\Orders\OrderDisputeService;
 use App\Services\Orders\PartialReturnService;
 use App\Services\Settings\StoreConfigurationService;
@@ -239,6 +240,53 @@ class OrderTracking extends Component
         } catch (Exception $e) {
             $this->actionError = $e->getMessage();
         }
+    }
+
+    /**
+     * The buyer got a self-delivered parcel without giving the code. Only for the token link or the signed-in owner:
+     * the seller knows the order number and phone, so a phone lookup must not be able to close or dispute it.
+     */
+    public function confirmSelfDeliveryReceived(int $subOrderId, SelfDeliveryResolutionService $resolution): void
+    {
+        $this->actOnOwnSelfDelivery($subOrderId, function (SubOrder $subOrder) use ($resolution): void {
+            $resolution->confirmByBuyer($subOrder);
+            $this->actionFeedback = "Thank you. Parcel #{$subOrder->sub_order_number} is marked as received.";
+        });
+    }
+
+    public function reportSelfDeliveryNotReceived(int $subOrderId, SelfDeliveryResolutionService $resolution): void
+    {
+        $this->actOnOwnSelfDelivery($subOrderId, function (SubOrder $subOrder) use ($resolution): void {
+            $resolution->reportNotReceivedByBuyer($subOrder);
+            $this->actionFeedback = "Thank you. B2Bhaat will check parcel #{$subOrder->sub_order_number} and contact you.";
+        });
+    }
+
+    /**
+     * @param  callable(SubOrder): void  $action
+     */
+    private function actOnOwnSelfDelivery(int $subOrderId, callable $action): void
+    {
+        $this->actionFeedback = '';
+        $this->actionError = '';
+
+        $subOrder = $this->canSeeHandoverCode
+            ? SubOrder::where('id', $subOrderId)->where('parent_order_id', $this->order?->id)->first()
+            : null;
+        if (! $subOrder) {
+            $this->actionError = 'Please open your tracking link or sign in to your account first.';
+
+            return;
+        }
+
+        try {
+            $action($subOrder);
+        } catch (Exception $e) {
+            $this->actionError = $e->getMessage();
+        }
+
+        $this->order = $this->order?->fresh(['orderStatus', 'paymentStatus', 'paymentMethod', 'subOrders.seller.sellerProfile', 'subOrders.fulfillmentStatus',
+            'subOrders.trackingLogs.fulfillmentStatus', 'subOrders.returnRequests.items.orderItem.product', 'subOrders.refunds', 'subOrders.items.product']);
     }
 
     public function openReturnModal(int $subOrderId): void

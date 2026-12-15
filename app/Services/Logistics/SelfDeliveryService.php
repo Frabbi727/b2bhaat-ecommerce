@@ -3,8 +3,12 @@
 namespace App\Services\Logistics;
 
 use App\Models\FulfillmentStatus;
+use App\Models\SellerInvoice;
+use App\Models\SellerWallet;
 use App\Models\SubOrder;
+use App\Services\Settings\StoreConfigurationService;
 use App\Services\Sms\OrderNotificationService;
+use DomainException;
 use Exception;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -31,6 +35,10 @@ class SelfDeliveryService
         ?string $driverContact = null,
         ?string $dispatchNote = null
     ): string {
+        if ($subOrder->order?->paymentMethod?->slug === 'cod' && ($reason = $this->cashSelfDeliveryBlockReason($subOrder->seller_id))) {
+            throw new DomainException($reason);
+        }
+
         $statusSlug = FulfillmentStatus::where('slug', 'in_transit')->exists() ? 'in_transit' : 'shipped';
 
         $handoverCode = str_pad((string) random_int(100000, 999999), 6, '0', STR_PAD_LEFT);
@@ -59,6 +67,30 @@ class SelfDeliveryService
         DB::afterCommit(fn () => $this->textHandoverCode($subOrder));
 
         return $handoverCode;
+    }
+
+    /**
+     * Why a seller may not deliver a cash-on-delivery parcel themselves right now, or null when they may. A seller who
+     * owes the platform keeps the buyer's cash, so the debt would grow: an unpaid commission bill (even with a payment
+     * waiting for the admin's check) or a balance below the limit blocks it until paid. Courier stays available.
+     */
+    public function cashSelfDeliveryBlockReason(int $sellerId): ?string
+    {
+        $hasUnpaidBill = SellerInvoice::where('seller_id', $sellerId)
+            ->where('invoice_type', SellerInvoice::TYPE_COD_COMMISSION_DEFICIT)
+            ->where('status', SellerInvoice::STATUS_UNPAID)
+            ->exists();
+        if ($hasUnpaidBill) {
+            return 'You have an unpaid commission bill. Pay it under Billing to deliver cash-on-delivery orders yourself; until then, ship them by courier.';
+        }
+
+        $maxOwed = app(StoreConfigurationService::class)->getSelfDeliveryMaxOwed();
+        $balance = (float) (SellerWallet::where('seller_id', $sellerId)->value('available_balance') ?? 0);
+        if ($maxOwed > 0 && $balance < -$maxOwed) {
+            return 'You owe the platform BDT '.number_format(-$balance, 2).', more than the BDT '.number_format($maxOwed, 2).' limit. Pay it under Billing to deliver cash-on-delivery orders yourself; until then, ship them by courier.';
+        }
+
+        return null;
     }
 
     /**
@@ -118,6 +150,10 @@ class SelfDeliveryService
             throw new Exception('This package is not marked for Factory Direct self-delivery.');
         }
 
+        if (! $subOrder->isOpenSelfDelivery()) {
+            throw new Exception('This parcel is no longer waiting for delivery.');
+        }
+
         // Brute-force guard: 5 wrong codes lock this consignment for an hour (final review C1)
         $limiterKey = 'handover-code:'.$subOrder->id;
         if (RateLimiter::tooManyAttempts($limiterKey, self::MAX_HANDOVER_ATTEMPTS)) {
@@ -134,9 +170,14 @@ class SelfDeliveryService
 
         // One unit: if settlement fails, the parcel must not look received
         DB::transaction(function () use ($subOrder): void {
-            $subOrder->update([
+            // The buyer gave the code: that settles any waiting request as delivered too
+            $subOrder->update(array_merge([
                 'handover_confirmed_at' => now(),
-            ]);
+                'delivery_confirmed_by' => SubOrder::CONFIRMED_BY_CODE,
+            ], $subOrder->hasWaitingDeliveryRequest() ? [
+                'delivery_request_decision' => SubOrder::DECISION_CLOSED_BY_BUYER,
+                'delivery_request_decided_at' => now(),
+            ] : []));
 
             $this->courierStatusService->updateStatus(
                 subOrder: $subOrder,

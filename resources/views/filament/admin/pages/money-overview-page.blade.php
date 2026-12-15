@@ -220,6 +220,13 @@
                         'url' => $this->entriesUrl('courier_cod_receivable'),
                     ],
                     [
+                        'ok' => $f['self_delivery_requests'] === 0,
+                        'text' => $f['self_delivery_requests'] === 0
+                            ? 'No self-delivery request waiting for a decision'
+                            : $f['self_delivery_requests'].' self-delivered '.str('parcel')->plural($f['self_delivery_requests']).' waiting for your decision (buyer says not received, or seller says refused)',
+                        'url' => \App\Filament\Admin\Resources\SelfDeliveries\SelfDeliveryResource::getUrl('index'),
+                    ],
+                    [
                         'ok' => $lastCheck !== null && $lastCheck['is_reconciled'],
                         'text' => match (true) {
                             $lastCheck === null => 'The daily money check has not run yet',

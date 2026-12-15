@@ -193,6 +193,25 @@
                                         </div>
                                     @endif
                                 </div>
+                                @if ($canSeeHandoverCode && $subOrder->isOpenSelfDelivery())
+                                    <div class="mt-3 pt-3 border-t border-amber-300/70">
+                                        @if ($subOrder->delivery_request_type === \App\Models\SubOrder::REQUEST_BUYER_NOT_RECEIVED && $subOrder->hasWaitingDeliveryRequest())
+                                            <p class="text-xs text-amber-900 mb-2">You told us you didn't get this parcel. B2Bhaat is checking it. If it has arrived since, tap "I received it".</p>
+                                        @elseif ($subOrder->delivery_request_type === \App\Models\SubOrder::REQUEST_SELLER_BUYER_REFUSED && $subOrder->hasWaitingDeliveryRequest())
+                                            <p class="text-xs text-amber-900 mb-2">The seller says you refused this parcel. If you did receive it, tap "I received it".</p>
+                                        @else
+                                            <p class="text-xs text-amber-900 mb-2">Got the parcel but didn't give the code? Tell us here.</p>
+                                        @endif
+                                        <div class="flex flex-wrap gap-2">
+                                            <button type="button" wire:click="confirmSelfDeliveryReceived({{ $subOrder->id }})" wire:confirm="Confirm you received parcel #{{ $subOrder->sub_order_number }}?" wire:loading.attr="disabled"
+                                                class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">I received it</button>
+                                            @unless ($subOrder->hasWaitingDeliveryRequest())
+                                                <button type="button" wire:click="reportSelfDeliveryNotReceived({{ $subOrder->id }})" wire:confirm="Tell B2Bhaat you did not get parcel #{{ $subOrder->sub_order_number }}?" wire:loading.attr="disabled"
+                                                    class="px-3 py-1.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-400 text-amber-950 text-xs font-bold">I didn't get it</button>
+                                            @endunless
+                                        </div>
+                                    </div>
+                                @endif
                             </div>
                         @endif
 

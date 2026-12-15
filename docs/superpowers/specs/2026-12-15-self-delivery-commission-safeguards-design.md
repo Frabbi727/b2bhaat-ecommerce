@@ -245,3 +245,13 @@ builder may add a column instead if that's simpler. Older parcels with no log fa
 - Dispatch time from logs or a column; how "Undo — never delivered" reuses the existing return/reversal code without
   triggering a buyer refund.
 - Tests: feature tests for each row of the corner-case list and each admin action; existing tests must still pass.
+
+## Build notes (2026-12-15)
+
+- **Undo is final.** The database allows one commission charge and one reversal per parcel
+  (`wallet_transactions` unique on `sub_order_id, transaction_type`), a safeguard against double charges. So
+  "Reverse — it was delivered" works for a parcel that was returned *before* it was ever charged (approved request or
+  Mark returned), but not after "Undo — never delivered". The Undo confirmation tells the admin to call the buyer first.
+  Loosening the constraint was tried and rejected: it weakens protection on every order for a rare case.
+- New SMS texts fall back to built-in wording if the templates haven't been seeded; run `SmsTemplateSeeder` to make
+  them editable under SMS Templates.
