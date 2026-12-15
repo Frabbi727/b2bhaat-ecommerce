@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Events\Orders\ConsignmentStatusUpdatedEvent;
 use App\Models\Traits\Auditable;
 use App\Services\Sms\OrderNotificationService;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -51,6 +52,11 @@ class SubOrder extends Model
         'delivery_request_decided_at',
         'delivery_request_decided_by',
         'delivery_request_decision_note',
+        'recall_requested_at',
+        'recall_requested_by_user_id',
+        'recall_reason',
+        'recall_closed_at',
+        'recall_outcome',
     ];
 
     /** Self-delivered parcel states still with the seller's driver: not yet delivered or returned. */
@@ -75,6 +81,16 @@ class SubOrder extends Model
     public const DECISION_REJECTED = 'rejected';
 
     public const DECISION_CLOSED_BY_BUYER = 'closed_by_buyer';
+
+    /** Dispatched parcel states an admin can recall. */
+    public const RECALLABLE_STATUSES = ['shipped', 'in_transit', 'out_for_delivery'];
+
+    /** How a recall ended. */
+    public const RECALL_RETURNED = 'returned';
+
+    public const RECALL_DELIVERED = 'delivered';
+
+    public const RECALL_WITHDRAWN = 'withdrawn';
 
     protected static function booted(): void
     {
@@ -118,6 +134,8 @@ class SubOrder extends Model
             'delivery_request_at' => 'datetime',
             'delivery_request_decided_at' => 'datetime',
             'delivery_request_decided_by' => 'integer',
+            'recall_requested_at' => 'datetime',
+            'recall_closed_at' => 'datetime',
         ];
     }
 
@@ -144,6 +162,26 @@ class SubOrder extends Model
     public function trackingLogs(): HasMany
     {
         return $this->hasMany(OrderTrackingLog::class)->orderBy('logged_at', 'desc');
+    }
+
+    public function recallRequestedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'recall_requested_by_user_id');
+    }
+
+    /** A recall was requested and the parcel has not yet come back (or the recall been withdrawn). */
+    public function hasOpenRecall(): bool
+    {
+        return $this->recall_requested_at !== null && $this->recall_closed_at === null;
+    }
+
+    /**
+     * @param  Builder<SubOrder>  $query
+     * @return Builder<SubOrder>
+     */
+    public function scopeWithOpenRecall(Builder $query): Builder
+    {
+        return $query->whereNotNull('recall_requested_at')->whereNull('recall_closed_at');
     }
 
     /** A self-delivered parcel still on its way: the buyer, the seller or the admin can still close it. */
