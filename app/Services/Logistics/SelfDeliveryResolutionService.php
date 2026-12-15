@@ -227,6 +227,7 @@ class SelfDeliveryResolutionService
             ->where('is_self_delivered', true)
             ->whereHas('fulfillmentStatus', fn ($status) => $status->whereIn('slug', SubOrder::OPEN_SELF_DELIVERY_STATUSES))
             ->where(fn ($query) => $query->whereNull('delivery_request_type')->orWhereNotNull('delivery_request_decision'))
+            ->whereNot(fn ($query) => $query->withOpenRecall())
             ->with(['order', 'seller.sellerProfile', 'trackingLogs']);
     }
 

@@ -19,6 +19,7 @@ use App\Services\Escrow\EscrowLedgerService;
 use App\Services\Inventory\StockMovementContext;
 use App\Services\Inventory\StockReservationService;
 use App\Services\Orders\OrderStatusReconciler;
+use App\Services\Orders\ParcelRecallService;
 use App\Services\Orders\PartialReturnService;
 use App\Services\Orders\RefundRecorder;
 use App\Services\Promotions\FlashSaleAllocationService;
@@ -128,6 +129,11 @@ class CourierStatusService
                 'hub_location' => $hubLocation ?? 'Transit Hub',
                 'logged_at' => $timestamp ?? now(),
             ]);
+
+            // An open recall ends when the parcel is recorded Returned or Delivered (also for a free replacement)
+            if (in_array($statusSlug, ['delivered', 'returned'], true)) {
+                app(ParcelRecallService::class)->closeIfOpen($subOrder, $statusSlug);
+            }
 
             // A free replacement moves no money; the order still follows its parcels (WA-ORD-03)
             if ($subOrder->isReplacement() && in_array($statusSlug, ['delivered', 'returned'], true)) {
