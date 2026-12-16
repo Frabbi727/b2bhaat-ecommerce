@@ -10,6 +10,7 @@ use App\Models\OrderTrackingLog;
 use App\Models\StockMovement;
 use App\Models\SubOrder;
 use App\Models\User;
+use App\Models\WalletTransaction;
 use App\Services\Escrow\EscrowLedgerService;
 use App\Services\Inventory\StockMovementContext;
 use App\Services\Inventory\StockReservationService;
@@ -188,6 +189,69 @@ class ParcelCancellationService
         if ($cancelled) {
             $this->tellBuyerAfterCommit($subOrder, "your parcel from {$this->storeName($subOrder)} was cancelled by B2Bhaat ({$reason})");
         }
+    }
+
+    /** A cancelled parcel can be reopened only while no money was recorded for it. */
+    public static function canUndoCancel(SubOrder $subOrder): bool
+    {
+        return $subOrder->fulfillmentStatus?->slug === 'cancelled'
+            && ! WalletTransaction::where('sub_order_id', $subOrder->id)->exists();
+    }
+
+    /**
+     * An admin cancelled a parcel by mistake: it goes back to processing and its stock and flash-sale units are taken
+     * again. No money moves and the coupon use is not re-applied. The buyer gets no SMS.
+     *
+     * @throws DomainException
+     */
+    public function undoCancelByAdmin(SubOrder $subOrder, User $admin, string $reason): void
+    {
+        $reason = trim($reason);
+        if ($reason === '' || mb_strlen($reason) > 255) {
+            throw new DomainException('A reason of up to 255 characters is required.');
+        }
+
+        DB::transaction(function () use ($subOrder, $reason): void {
+            $order = Order::whereKey($subOrder->parent_order_id)->lockForUpdate()->firstOrFail();
+            $locked = SubOrder::whereKey($subOrder->getKey())->lockForUpdate()->with(['fulfillmentStatus', 'items'])->firstOrFail();
+
+            if (! self::canUndoCancel($locked)) {
+                throw new DomainException("This cancellation can't be undone: the parcel is not cancelled, or money was already recorded for it.");
+            }
+
+            // Offers before stock rows, the same lock order checkout uses
+            $this->flashSales->reclaim($locked->items);
+
+            $stockItems = $locked->items
+                ->filter(fn ($item) => $item->variation_id)
+                ->map(fn ($item): array => ['variation_id' => $item->variation_id, 'quantity' => $item->quantity])
+                ->values()
+                ->all();
+            if ($stockItems !== []) {
+                StockMovementContext::run(StockMovement::REASON_ADJUSTMENT, $locked, fn () => $this->stockReservations->reserveStock($stockItems), 'Cancellation undone by admin: '.$reason);
+            }
+
+            $processing = FulfillmentStatus::where('slug', 'processing')->firstOrFail();
+            $cleared = ['cancelled_by' => null, 'cancelled_by_user_id' => null, 'cancel_reason' => null, 'cancelled_at' => null];
+            $before = ['fulfillment_status_id' => $locked->fulfillment_status_id]
+                + array_intersect_key($locked->getAttributes(), $cleared);
+            $after = ['fulfillment_status_id' => $processing->id] + $cleared;
+
+            // Without model events: the buyer gets no status text for a correction
+            SubOrder::withoutEvents(fn () => $locked->update($after));
+            $locked->recordAuditActivity('updated', $before, $after);
+
+            OrderTrackingLog::create([
+                'sub_order_id' => $locked->id,
+                'fulfillment_status_id' => $processing->id,
+                'title' => 'Corrected by admin: cancellation undone',
+                'description' => $reason,
+                'hub_location' => 'Admin review',
+                'logged_at' => now(),
+            ]);
+
+            $this->statusReconciler->reconcile($order);
+        });
     }
 
     /**
