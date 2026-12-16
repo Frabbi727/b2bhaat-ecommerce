@@ -7,6 +7,7 @@ namespace App\Services\Orders;
 use App\Models\FulfillmentStatus;
 use App\Models\Order;
 use App\Models\OrderTrackingLog;
+use App\Models\Refund;
 use App\Models\StockMovement;
 use App\Models\SubOrder;
 use App\Models\User;
@@ -191,11 +192,16 @@ class ParcelCancellationService
         }
     }
 
-    /** A cancelled parcel can be reopened only while no money was recorded for it. */
+    /**
+     * Only an admin's or the seller's cancellation can be undone: a buyer chose theirs, and a system cancellation also
+     * changed the order's payment status. Nothing may be recorded in money for the parcel.
+     */
     public static function canUndoCancel(SubOrder $subOrder): bool
     {
         return $subOrder->fulfillmentStatus?->slug === 'cancelled'
-            && ! WalletTransaction::where('sub_order_id', $subOrder->id)->exists();
+            && in_array($subOrder->cancelled_by, [self::BY_ADMIN, self::BY_SELLER], true)
+            && ! WalletTransaction::where('sub_order_id', $subOrder->id)->exists()
+            && ! Refund::where('sub_order_id', $subOrder->id)->exists();
     }
 
     /**
@@ -216,7 +222,7 @@ class ParcelCancellationService
             $locked = SubOrder::whereKey($subOrder->getKey())->lockForUpdate()->with(['fulfillmentStatus', 'items'])->firstOrFail();
 
             if (! self::canUndoCancel($locked)) {
-                throw new DomainException("This cancellation can't be undone: the parcel is not cancelled, or money was already recorded for it.");
+                throw new DomainException("This cancellation can't be undone: only parcels cancelled by an admin or the seller, with no money recorded, can be reopened.");
             }
 
             // Offers before stock rows, the same lock order checkout uses

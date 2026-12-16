@@ -194,6 +194,7 @@ class ParcelUncancelTest extends TestCase
         ]);
         $item->update(['flash_sale_product_id' => $offer->id]);
         $parcel = $this->cancelParcel();
+        $this->service()->cancelByAdmin($this->otherParcel, $this->admin, 'Cancelled too');
         $this->assertSame(0, (int) $offer->fresh()->units_sold);
 
         // Other buyers took every unit while the parcel was cancelled
@@ -207,7 +208,62 @@ class ParcelUncancelTest extends TestCase
             $this->assertSame('cancelled', $this->parcel->fresh()->fulfillmentStatus->slug);
             $this->assertSame($stock, $this->stock());
             $this->assertSame(10, (int) $offer->fresh()->units_sold);
+            $this->assertSame('cancelled', $this->order->fresh()->orderStatus?->slug);
+            $this->assertFalse(OrderTrackingLog::where('sub_order_id', $this->parcel->id)->where('title', 'Corrected by admin: cancellation undone')->exists());
         }
+    }
+
+    public function test_undo_cancel_rolls_back_flash_units_when_stock_runs_short(): void
+    {
+        $item = $this->parcel->items()->whereNotNull('variation_id')->firstOrFail();
+        $offer = FlashSaleProduct::factory()->for(FlashSale::factory()->live()->create())->create([
+            'product_id' => $item->product_id, 'stock_limit' => 10, 'units_sold' => 2,
+        ]);
+        $item->update(['flash_sale_product_id' => $offer->id]);
+        $this->service()->cancelByAdmin($this->parcel, $this->admin, 'Cancelled by mistake');
+        $this->service()->cancelByAdmin($this->otherParcel, $this->admin, 'Cancelled too');
+        $parcel = $this->parcel->fresh();
+        $this->variation->update(['stock_quantity' => 1]);
+        $unitsSold = (int) $offer->fresh()->units_sold;
+
+        try {
+            $this->service()->undoCancelByAdmin($parcel, $this->admin, 'Try');
+            $this->fail('Expected InsufficientStockException');
+        } catch (InsufficientStockException) {
+            $this->assertSame($unitsSold, (int) $offer->fresh()->units_sold, 'the reclaimed flash units are rolled back');
+            $this->assertSame('cancelled', $this->parcel->fresh()->fulfillmentStatus->slug);
+            $this->assertSame('cancelled', $this->order->fresh()->orderStatus?->slug);
+            $this->assertFalse(OrderTrackingLog::where('sub_order_id', $this->parcel->id)->where('title', 'Corrected by admin: cancellation undone')->exists());
+        }
+    }
+
+    public function test_undo_cancel_refused_for_buyer_and_system_cancellations(): void
+    {
+        foreach ([ParcelCancellationService::BY_BUYER, ParcelCancellationService::BY_SYSTEM] as $by) {
+            $this->parcel->update(['fulfillment_status_id' => FulfillmentStatus::where('slug', 'processing')->value('id'), 'cancelled_by' => null]);
+            $this->service()->cancel($this->parcel, $by, 'Not an admin cancellation');
+            $parcel = $this->parcel->fresh();
+            $stock = $this->stock();
+
+            $this->assertFalse(ParcelCancellationService::canUndoCancel($parcel), $by);
+            try {
+                $this->service()->undoCancelByAdmin($parcel, $this->admin, 'Try');
+                $this->fail('Expected DomainException for '.$by);
+            } catch (DomainException) {
+                $this->assertSame('cancelled', $this->parcel->fresh()->fulfillmentStatus->slug);
+                $this->assertSame($stock, $this->stock());
+            }
+        }
+    }
+
+    public function test_undo_cancel_refused_when_a_refund_exists(): void
+    {
+        $parcel = $this->cancelParcel();
+        Refund::create(['order_id' => $this->order->id, 'sub_order_id' => $parcel->id, 'amount' => 500, 'reason' => 'Cancelled', 'status' => Refund::STATUS_PENDING]);
+
+        $this->assertFalse(ParcelCancellationService::canUndoCancel($parcel));
+        $this->expectException(DomainException::class);
+        $this->service()->undoCancelByAdmin($parcel, $this->admin, 'Try');
     }
 
     public function test_undo_cancel_takes_flash_sale_units_back(): void
