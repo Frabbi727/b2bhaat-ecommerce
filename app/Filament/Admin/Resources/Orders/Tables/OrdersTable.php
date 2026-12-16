@@ -321,17 +321,22 @@ class OrdersTable
      */
     public static function undoCancelParcelAction(): Action
     {
-        $undoable = fn (Order $record) => $record->subOrders()
+        $cancelled = fn (Order $record) => $record->subOrders()
             ->whereHas('fulfillmentStatus', fn (Builder $query) => $query->where('slug', 'cancelled'))
             ->with(['fulfillmentStatus', 'seller.sellerProfile'])
-            ->get()
+            ->get();
+        $undoable = fn (Order $record) => $cancelled($record)
             ->filter(fn (SubOrder $subOrder): bool => ParcelCancellationService::canUndoCancel($subOrder));
 
         return Action::make('undoCancelParcel')
             ->label('Undo cancellation')
             ->icon(Heroicon::OutlinedArrowUturnLeft)
             ->color('warning')
-            ->visible(fn (Order $record): bool => $undoable($record)->isNotEmpty())
+            ->visible(fn (Order $record): bool => $cancelled($record)->isNotEmpty())
+            ->disabled(fn (Order $record): bool => $undoable($record)->isEmpty())
+            ->tooltip(fn (Order $record): ?string => $undoable($record)->isEmpty() && $cancelled($record)->isNotEmpty()
+                ? ParcelCancellationService::undoCancelBlockReason($cancelled($record)->first())
+                : null)
             ->modalHeading('Undo a cancellation?')
             ->modalDescription('Puts the parcel back to processing and reserves its stock again. The coupon is not re-applied; the order keeps its discount.')
             ->modalSubmitActionLabel('Undo cancellation')

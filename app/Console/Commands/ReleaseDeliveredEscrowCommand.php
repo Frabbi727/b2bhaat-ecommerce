@@ -114,9 +114,9 @@ class ReleaseDeliveredEscrowCommand extends Command
                     ->where('resolved_at', '>', now()->subHours(ReturnRequest::escalationWindowHours()))))])
             ->with([
                 // The first delivered entry after any admin reopening is the delivery; later notes must not restart the clock
-                'trackingLogs' => fn ($query) => $query->where(fn ($logs) => $logs->where('fulfillment_status_id', $deliveredStatusId)->orWhere('title', SubOrder::REOPENED_LOG_TITLE))->reorder('logged_at', 'asc')->orderBy('id'),
+                'trackingLogs' => fn ($query) => $query->where(fn ($logs) => $logs->where('fulfillment_status_id', $deliveredStatusId)->orWhereIn('title', SubOrder::DELIVERY_CLOCK_RESET_LOG_TITLES))->reorder('logged_at', 'asc')->orderBy('id'),
                 'replacements.fulfillmentStatus',
-                'replacements.trackingLogs' => fn ($query) => $query->where(fn ($logs) => $logs->where('fulfillment_status_id', $deliveredStatusId)->orWhere('title', SubOrder::REOPENED_LOG_TITLE))->reorder('logged_at', 'asc')->orderBy('id'),
+                'replacements.trackingLogs' => fn ($query) => $query->where(fn ($logs) => $logs->where('fulfillment_status_id', $deliveredStatusId)->orWhereIn('title', SubOrder::DELIVERY_CLOCK_RESET_LOG_TITLES))->reorder('logged_at', 'asc')->orderBy('id'),
             ]);
     }
 

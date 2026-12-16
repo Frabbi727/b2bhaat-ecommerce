@@ -200,18 +200,22 @@ class SelfDeliveryResource extends Resource
                         ->label('Not delivered yet')
                         ->icon('heroicon-o-arrow-uturn-left')
                         ->color('warning')
-                        ->visible(fn (SubOrder $record): bool => SelfDeliveryResolutionService::canReopenDelivered($record))
+                        ->visible(fn (SubOrder $record): bool => $record->fulfillmentStatus?->slug === 'delivered')
+                        ->disabled(fn (SubOrder $record): bool => SelfDeliveryResolutionService::reopenDeliveredBlockReason($record) !== null)
+                        ->tooltip(fn (SubOrder $record): ?string => SelfDeliveryResolutionService::reopenDeliveredBlockReason($record))
                         ->modalDescription('For a parcel closed as delivered by mistake. It goes back to out for delivery with a fresh deadline. No money moves, so the commission already charged stays as it is.')
-                        ->schema([self::noteField()])
+                        ->schema([self::noteField(255)])
                         ->action(fn (SubOrder $record, array $data) => self::run(fn (SelfDeliveryResolutionService $service, User $admin) => $service->reopenDelivered($record, $admin, $data['note']), 'Parcel reopened')),
 
                     Action::make('reopenReturned')
                         ->label('Never came back')
                         ->icon('heroicon-o-arrow-uturn-left')
                         ->color('warning')
-                        ->visible(fn (SubOrder $record): bool => SelfDeliveryResolutionService::canReopenReturned($record))
+                        ->visible(fn (SubOrder $record): bool => $record->fulfillmentStatus?->slug === 'returned')
+                        ->disabled(fn (SubOrder $record): bool => SelfDeliveryResolutionService::reopenReturnedBlockReason($record) !== null)
+                        ->tooltip(fn (SubOrder $record): ?string => SelfDeliveryResolutionService::reopenReturnedBlockReason($record))
                         ->modalDescription('For a parcel recorded as returned that never came back. It goes back to out for delivery with a fresh deadline and its stock is taken out again. No money moves.')
-                        ->schema([self::noteField()])
+                        ->schema([self::noteField(255)])
                         ->action(fn (SubOrder $record, array $data) => self::run(fn (SelfDeliveryResolutionService $service, User $admin) => $service->reopenReturned($record, $admin, $data['note']), 'Parcel reopened')),
                 ])->label('More')->button()->color('gray'),
             ])
@@ -220,14 +224,14 @@ class SelfDeliveryResource extends Resource
             ->emptyStateDescription('Parcels sellers deliver themselves appear here until they are delivered or returned.');
     }
 
-    private static function noteField(): Textarea
+    private static function noteField(int $maxLength = 500): Textarea
     {
         return Textarea::make('note')
             ->label('Your note (kept in the audit log)')
             ->placeholder('e.g. Called the buyer on 15 Dec: says the parcel never came')
             ->required()
             ->minLength(5)
-            ->maxLength(500);
+            ->maxLength($maxLength);
     }
 
     private static function outcomeLabel(SubOrder $record): ?string

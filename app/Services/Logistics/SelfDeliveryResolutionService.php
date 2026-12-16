@@ -180,17 +180,21 @@ class SelfDeliveryResolutionService
             $order = Order::whereKey($subOrder->parent_order_id)->lockForUpdate()->firstOrFail();
             $locked = SubOrder::whereKey($subOrder->getKey())->lockForUpdate()->with('fulfillmentStatus')->firstOrFail();
 
-            if (! self::canReopenDelivered($locked)) {
-                throw new DomainException('Only a self-delivered parcel closed automatically or by an admin, with no item returns and no released payout, can be reopened.');
+            $blockReason = self::reopenDeliveredBlockReason($locked);
+            if ($blockReason !== null) {
+                throw new DomainException($blockReason);
             }
 
             $outForDelivery = FulfillmentStatus::where('slug', 'out_for_delivery')->firstOrFail();
 
-            $before = ['fulfillment_status_id' => $locked->fulfillment_status_id, 'handover_confirmed_at' => $locked->handover_confirmed_at?->toDateTimeString()];
+            $after = ['fulfillment_status_id' => $outForDelivery->id, 'handover_confirmed_at' => null]
+                + self::reopenedRecallFields($locked, SubOrder::RECALL_DELIVERED);
+            $before = ['fulfillment_status_id' => $locked->fulfillment_status_id, 'handover_confirmed_at' => $locked->handover_confirmed_at?->toDateTimeString()]
+                + array_intersect_key(self::recallFields($locked), $after);
 
             // Without model events: the buyer gets no "out for delivery" text or email for a correction
-            SubOrder::withoutEvents(fn () => $locked->update(['fulfillment_status_id' => $outForDelivery->id, 'handover_confirmed_at' => null]));
-            $locked->recordAuditActivity('updated', $before, ['fulfillment_status_id' => $outForDelivery->id, 'handover_confirmed_at' => null]);
+            SubOrder::withoutEvents(fn () => $locked->update($after));
+            $locked->recordAuditActivity('updated', $before, $after);
             $this->restartSelfDeliveryClock($locked);
 
             OrderTrackingLog::create([
@@ -223,8 +227,9 @@ class SelfDeliveryResolutionService
             $order = Order::whereKey($subOrder->parent_order_id)->lockForUpdate()->firstOrFail();
             $locked = SubOrder::whereKey($subOrder->getKey())->lockForUpdate()->with(['fulfillmentStatus', 'items'])->firstOrFail();
 
-            if (! self::canReopenReturned($locked)) {
-                throw new DomainException("This parcel's money was already settled and reversed, so it can't be reopened. Record a return or a seller adjustment instead.");
+            $blockReason = self::reopenReturnedBlockReason($locked);
+            if ($blockReason !== null) {
+                throw new DomainException($blockReason);
             }
 
             // Offers before stock, the same lock order checkout uses
@@ -237,17 +242,18 @@ class SelfDeliveryResolutionService
             }
 
             $outForDelivery = FulfillmentStatus::where('slug', 'out_for_delivery')->firstOrFail();
-            $before = ['fulfillment_status_id' => $locked->fulfillment_status_id];
+            $after = ['fulfillment_status_id' => $outForDelivery->id] + self::reopenedRecallFields($locked, SubOrder::RECALL_RETURNED);
+            $before = ['fulfillment_status_id' => $locked->fulfillment_status_id] + array_intersect_key(self::recallFields($locked), $after);
 
             // Without model events: the buyer gets no "out for delivery" text or email for a correction
-            SubOrder::withoutEvents(fn () => $locked->update(['fulfillment_status_id' => $outForDelivery->id]));
-            $locked->recordAuditActivity('updated', $before, ['fulfillment_status_id' => $outForDelivery->id]);
+            SubOrder::withoutEvents(fn () => $locked->update($after));
+            $locked->recordAuditActivity('updated', $before, $after);
             $this->restartSelfDeliveryClock($locked);
 
             OrderTrackingLog::create([
                 'sub_order_id' => $locked->id,
                 'fulfillment_status_id' => $outForDelivery->id,
-                'title' => 'Corrected by admin: never came back',
+                'title' => SubOrder::REOPENED_RETURNED_LOG_TITLE,
                 'description' => $reason,
                 'hub_location' => 'Admin review',
                 'logged_at' => now(),
@@ -257,21 +263,62 @@ class SelfDeliveryResolutionService
         });
     }
 
+    /**
+     * Why "Never came back" is not allowed for this parcel: the first failing condition, or null when it is allowed.
+     */
+    public static function reopenReturnedBlockReason(SubOrder $subOrder): ?string
+    {
+        return match (true) {
+            ! $subOrder->is_self_delivered => 'Only a parcel the seller delivers themselves can be reopened.',
+            $subOrder->fulfillmentStatus?->slug !== 'returned' => 'This parcel is not marked as returned.',
+            WalletTransaction::where('sub_order_id', $subOrder->id)->exists() => 'Money was already recorded for this parcel.',
+            $subOrder->returnRequests()->exists() => 'This parcel has a return request.',
+            default => null,
+        };
+    }
+
     public static function canReopenReturned(SubOrder $subOrder): bool
     {
-        return $subOrder->is_self_delivered
-            && $subOrder->fulfillmentStatus?->slug === 'returned'
-            && ! WalletTransaction::where('sub_order_id', $subOrder->id)->exists()
-            && ! $subOrder->returnRequests()->exists();
+        return self::reopenReturnedBlockReason($subOrder) === null;
+    }
+
+    /**
+     * Why "Not delivered yet" is not allowed for this parcel: the first failing condition, or null when it is allowed.
+     */
+    public static function reopenDeliveredBlockReason(SubOrder $subOrder): ?string
+    {
+        return match (true) {
+            ! $subOrder->is_self_delivered => 'Only a parcel the seller delivers themselves can be reopened.',
+            $subOrder->fulfillmentStatus?->slug !== 'delivered' => 'This parcel is not marked as delivered.',
+            $subOrder->delivery_confirmed_by === SubOrder::CONFIRMED_BY_BUYER => 'The buyer confirmed receipt, so this delivery stands.',
+            ! in_array($subOrder->delivery_confirmed_by, [SubOrder::CONFIRMED_BY_AUTO, SubOrder::CONFIRMED_BY_ADMIN], true) => 'Only a delivery closed automatically or by an admin can be reopened.',
+            $subOrder->returnRequests()->exists() => 'This parcel has a return request.',
+            WalletTransaction::where('sub_order_id', $subOrder->id)->where('transaction_type', WalletTransaction::TYPE_ESCROW_RELEASE)->exists() => 'The seller has already been paid for this parcel.',
+            default => null,
+        };
     }
 
     public static function canReopenDelivered(SubOrder $subOrder): bool
     {
-        return $subOrder->is_self_delivered
-            && $subOrder->fulfillmentStatus?->slug === 'delivered'
-            && in_array($subOrder->delivery_confirmed_by, [SubOrder::CONFIRMED_BY_AUTO, SubOrder::CONFIRMED_BY_ADMIN], true)
-            && ! $subOrder->returnRequests()->exists()
-            && ! WalletTransaction::where('sub_order_id', $subOrder->id)->where('transaction_type', WalletTransaction::TYPE_ESCROW_RELEASE)->exists();
+        return self::reopenDeliveredBlockReason($subOrder) === null;
+    }
+
+    /**
+     * @return array{recall_closed_at: ?string, recall_outcome: ?string}
+     */
+    private static function recallFields(SubOrder $subOrder): array
+    {
+        return ['recall_closed_at' => $subOrder->recall_closed_at?->toDateTimeString(), 'recall_outcome' => $subOrder->recall_outcome];
+    }
+
+    /**
+     * A recall the mistaken status had closed becomes open again.
+     *
+     * @return array{recall_closed_at?: null, recall_outcome?: null}
+     */
+    private static function reopenedRecallFields(SubOrder $subOrder, string $closedWithOutcome): array
+    {
+        return $subOrder->recall_outcome === $closedWithOutcome ? ['recall_closed_at' => null, 'recall_outcome' => null] : [];
     }
 
     /** A reopened parcel gets the full wait again before the daily job may close it. */

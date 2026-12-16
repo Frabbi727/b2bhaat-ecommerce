@@ -253,6 +253,77 @@ class SelfDeliveryMistakeUndoTest extends TestCase
         $this->assertTrue($due(), '50 hours after the second delivery');
     }
 
+    public function test_escrow_clock_restarts_after_never_came_back(): void
+    {
+        $parcel = $this->returnedBeforeAnyChargeParcel();
+        $deliveredStatusId = (int) FulfillmentStatus::where('slug', 'delivered')->value('id');
+        OrderTrackingLog::create([
+            'sub_order_id' => $parcel->id,
+            'fulfillment_status_id' => $deliveredStatusId,
+            'title' => 'Delivered (marked by mistake)',
+            'description' => 'Mistaken first delivery',
+            'hub_location' => 'Admin review',
+            'logged_at' => now()->subDays(5),
+        ]);
+
+        $this->service()->reopenReturned($parcel, $this->admin, 'Parcel never came back');
+        $this->travel(1)->days();
+        $this->service()->markDeliveredByAdmin($this->subOrder->fresh(), $this->admin, 'Buyer got it for real');
+        WalletTransaction::where('sub_order_id', $parcel->id)->firstOrFail()->replicate()->forceFill([
+            'transaction_type' => WalletTransaction::TYPE_ESCROW_HOLD,
+        ])->save();
+        $due = fn (): bool => ReleaseDeliveredEscrowCommand::isDueForRelease(
+            ReleaseDeliveredEscrowCommand::releasableParcels($deliveredStatusId)->whereKey($parcel->id)->firstOrFail(),
+            now()->subHours(app(StoreConfigurationService::class)->getEscrowHoldingPeriodHours()),
+        );
+
+        $this->travel(40)->hours();
+        $this->assertFalse($due(), 'Only 40 hours after the real delivery, the mistaken first delivery must not count');
+        $this->assertEqualsWithDelta(now()->subHours(40)->getTimestamp(), $this->subOrder->fresh()->deliveredAt()->getTimestamp(), 5);
+
+        $this->travel(10)->hours();
+        $this->assertTrue($due(), '50 hours after the real delivery');
+    }
+
+    public function test_reopen_delivered_reopens_a_recall_the_mistaken_status_closed(): void
+    {
+        $parcel = $this->autoClosedParcel();
+        $parcel->update(['recall_requested_at' => now()->subDay(), 'recall_closed_at' => now(), 'recall_outcome' => SubOrder::RECALL_DELIVERED]);
+        $this->assertFalse($parcel->fresh()->hasOpenRecall());
+
+        $this->service()->reopenDelivered($parcel->fresh(), $this->admin, 'Seller marked it by mistake');
+
+        $reopened = $this->subOrder->fresh();
+        $this->assertTrue($reopened->hasOpenRecall());
+        $this->assertNull($reopened->recall_outcome);
+        $this->assertNull($reopened->recall_closed_at);
+    }
+
+    public function test_reopen_returned_reopens_a_recall_the_mistaken_status_closed(): void
+    {
+        $parcel = $this->returnedBeforeAnyChargeParcel();
+        $parcel->update(['recall_requested_at' => now()->subDay(), 'recall_closed_at' => now(), 'recall_outcome' => SubOrder::RECALL_RETURNED]);
+
+        $this->service()->reopenReturned($parcel->fresh(), $this->admin, 'Parcel never came back');
+
+        $this->assertTrue($this->subOrder->fresh()->hasOpenRecall());
+    }
+
+    public function test_block_reasons_name_the_first_failing_condition(): void
+    {
+        $parcel = $this->autoClosedParcel();
+        $this->assertNull(SelfDeliveryResolutionService::reopenDeliveredBlockReason($parcel));
+
+        $parcel->update(['delivery_confirmed_by' => SubOrder::CONFIRMED_BY_BUYER]);
+        $this->assertSame('The buyer confirmed receipt, so this delivery stands.', SelfDeliveryResolutionService::reopenDeliveredBlockReason($parcel->fresh()));
+
+        $parcel->update(['delivery_confirmed_by' => SubOrder::CONFIRMED_BY_AUTO]);
+        WalletTransaction::where('sub_order_id', $parcel->id)->firstOrFail()->replicate()->forceFill([
+            'transaction_type' => WalletTransaction::TYPE_ESCROW_RELEASE,
+        ])->save();
+        $this->assertSame('The seller has already been paid for this parcel.', SelfDeliveryResolutionService::reopenDeliveredBlockReason($parcel->fresh()));
+    }
+
     /** Dispatches the parcel, then an admin marks it returned before any commission was charged. */
     private function returnedBeforeAnyChargeParcel(): SubOrder
     {
@@ -328,7 +399,7 @@ class SelfDeliveryMistakeUndoTest extends TestCase
 
         $this->assertFalse(SelfDeliveryResolutionService::canReopenReturned($parcel));
         $this->expectException(DomainException::class);
-        $this->expectExceptionMessage("This parcel's money was already settled and reversed, so it can't be reopened. Record a return or a seller adjustment instead.");
+        $this->expectExceptionMessage('Money was already recorded for this parcel.');
 
         try {
             $this->service()->reopenReturned($parcel, $this->admin, 'Try');

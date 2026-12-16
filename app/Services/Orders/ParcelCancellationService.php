@@ -196,12 +196,20 @@ class ParcelCancellationService
      * Only an admin's or the seller's cancellation can be undone: a buyer chose theirs, and a system cancellation also
      * changed the order's payment status. Nothing may be recorded in money for the parcel.
      */
+    public static function undoCancelBlockReason(SubOrder $subOrder): ?string
+    {
+        return match (true) {
+            $subOrder->fulfillmentStatus?->slug !== 'cancelled' => 'This parcel is not cancelled.',
+            ! in_array($subOrder->cancelled_by, [self::BY_ADMIN, self::BY_SELLER], true) => 'Only cancellations by an admin or the seller can be undone.',
+            WalletTransaction::where('sub_order_id', $subOrder->id)->exists() => 'Money was already recorded for this parcel.',
+            Refund::where('sub_order_id', $subOrder->id)->exists() => 'A refund was already recorded for this parcel.',
+            default => null,
+        };
+    }
+
     public static function canUndoCancel(SubOrder $subOrder): bool
     {
-        return $subOrder->fulfillmentStatus?->slug === 'cancelled'
-            && in_array($subOrder->cancelled_by, [self::BY_ADMIN, self::BY_SELLER], true)
-            && ! WalletTransaction::where('sub_order_id', $subOrder->id)->exists()
-            && ! Refund::where('sub_order_id', $subOrder->id)->exists();
+        return self::undoCancelBlockReason($subOrder) === null;
     }
 
     /**
@@ -221,8 +229,9 @@ class ParcelCancellationService
             $order = Order::whereKey($subOrder->parent_order_id)->lockForUpdate()->firstOrFail();
             $locked = SubOrder::whereKey($subOrder->getKey())->lockForUpdate()->with(['fulfillmentStatus', 'items'])->firstOrFail();
 
-            if (! self::canUndoCancel($locked)) {
-                throw new DomainException("This cancellation can't be undone: only parcels cancelled by an admin or the seller, with no money recorded, can be reopened.");
+            $blockReason = self::undoCancelBlockReason($locked);
+            if ($blockReason !== null) {
+                throw new DomainException($blockReason);
             }
 
             // Offers before stock rows, the same lock order checkout uses

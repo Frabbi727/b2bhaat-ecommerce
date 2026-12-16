@@ -11,6 +11,7 @@ use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\PaymentMethod;
 use App\Models\ProductVariation;
+use App\Models\ReturnRequest;
 use App\Models\Role;
 use App\Models\SalesChannel;
 use App\Models\SubOrder;
@@ -20,6 +21,7 @@ use App\Services\Logistics\SelfDeliveryService;
 use App\Services\Orders\ParcelCancellationService;
 use Database\Seeders\DemoCatalogSeeder;
 use Database\Seeders\SystemLookupSeeder;
+use Filament\Actions\Action;
 use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -210,5 +212,50 @@ class SelfDeliveryMistakeUndoAdminUiTest extends TestCase
             ->assertNotified('Cancellation not undone');
 
         $this->assertSame('cancelled', $this->statusOf($parcel));
+    }
+
+    public function test_not_delivered_yet_is_visible_but_disabled_with_a_reason_when_blocked(): void
+    {
+        $parcel = $this->deliveredParcel();
+        $parcel->update(['delivery_confirmed_by' => SubOrder::CONFIRMED_BY_BUYER]);
+
+        Livewire::test(ListSelfDeliveries::class)->set('activeTab', 'all')
+            ->assertActionVisible(TestAction::make('reopenDelivered')->table($parcel))
+            ->assertActionDisabled(TestAction::make('reopenDelivered')->table($parcel))
+            ->assertActionExists(TestAction::make('reopenDelivered')->table($parcel), fn (Action $action): bool => $action->getTooltip() === 'The buyer confirmed receipt, so this delivery stands.');
+    }
+
+    public function test_never_came_back_is_visible_but_disabled_with_a_reason_when_blocked(): void
+    {
+        $parcel = $this->returnedParcel();
+        ReturnRequest::create([
+            'sub_order_id' => $parcel->id, 'customer_id' => $this->admin->id, 'reason' => 'damaged',
+            'requested_action' => 'refund', 'description' => 'test', 'status' => ReturnRequest::STATUS_PENDING,
+        ]);
+
+        Livewire::test(ListSelfDeliveries::class)->set('activeTab', 'all')
+            ->assertActionVisible(TestAction::make('reopenReturned')->table($parcel))
+            ->assertActionDisabled(TestAction::make('reopenReturned')->table($parcel))
+            ->assertActionExists(TestAction::make('reopenReturned')->table($parcel), fn (Action $action): bool => $action->getTooltip() === 'This parcel has a return request.');
+    }
+
+    public function test_undo_cancellation_is_visible_but_disabled_with_a_reason_when_blocked(): void
+    {
+        [$order, $parcel] = $this->cancelledParcelOrder();
+        $parcel->update(['cancelled_by' => ParcelCancellationService::BY_BUYER]);
+
+        Livewire::test(ViewOrder::class, ['record' => $order->getRouteKey()])
+            ->assertActionVisible('undoCancelParcel')
+            ->assertActionDisabled('undoCancelParcel')
+            ->assertActionExists('undoCancelParcel', fn (Action $action): bool => $action->getTooltip() === 'Only cancellations by an admin or the seller can be undone.');
+    }
+
+    public function test_note_for_the_new_actions_stops_at_255_characters(): void
+    {
+        $parcel = $this->deliveredParcel();
+
+        Livewire::test(ListSelfDeliveries::class)->set('activeTab', 'all')
+            ->callAction(TestAction::make('reopenDelivered')->table($parcel), ['note' => str_repeat('a', 256)])
+            ->assertHasActionErrors(['note' => 'max']);
     }
 }

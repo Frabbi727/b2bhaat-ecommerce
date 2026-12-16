@@ -82,8 +82,16 @@ class SubOrder extends Model
 
     public const DECISION_CLOSED_BY_BUYER = 'closed_by_buyer';
 
-    /** Tracking-log title of an admin reopening a wrongly closed delivery; the delivery clock restarts after it. */
+    /**
+     * Tracking-log titles of an admin correcting a mistaken status; the delivery clock restarts after either one.
+     * These titles drive escrow timing (they are matched by text), so don't reword them.
+     */
     public const REOPENED_LOG_TITLE = 'Corrected by admin: not delivered yet';
+
+    public const REOPENED_RETURNED_LOG_TITLE = 'Corrected by admin: never came back';
+
+    /** @var list<string> */
+    public const DELIVERY_CLOCK_RESET_LOG_TITLES = [self::REOPENED_LOG_TITLE, self::REOPENED_RETURNED_LOG_TITLE];
 
     /** Dispatched parcel states an admin can recall. */
     public const RECALLABLE_STATUSES = ['shipped', 'in_transit', 'out_for_delivery'];
@@ -230,10 +238,6 @@ class SubOrder extends Model
     }
 
     /**
-     * When the consignment was delivered: the first "delivered" tracking log, falling back to the last update.
-     * The escrow release and the return window both count from this moment.
-     */
-    /**
      * The delivery moment among logs sorted oldest first: the first "delivered" entry after the latest admin reopening
      * (later notes logged while delivered must not restart the clock; a reopened parcel's earlier delivery doesn't count).
      *
@@ -243,7 +247,7 @@ class SubOrder extends Model
     {
         $deliveredAt = null;
         foreach ($logs as $log) {
-            if ($log->title === self::REOPENED_LOG_TITLE) {
+            if (in_array($log->title, self::DELIVERY_CLOCK_RESET_LOG_TITLES, true)) {
                 $deliveredAt = null;
             } elseif ($deliveredAt === null && (int) $log->fulfillment_status_id === $deliveredStatusId) {
                 $deliveredAt = Carbon::parse($log->logged_at);
@@ -253,12 +257,16 @@ class SubOrder extends Model
         return $deliveredAt;
     }
 
+    /**
+     * When the consignment was delivered: the first "delivered" tracking log after any admin reopening, falling back to
+     * the last update. The escrow release and the return window both count from this moment.
+     */
     public function deliveredAt(): ?Carbon
     {
         $deliveredStatusId = FulfillmentStatus::where('slug', 'delivered')->value('id');
 
         $loggedAt = self::deliveryLoggedAt(
-            $this->trackingLogs()->where(fn ($logs) => $logs->where('fulfillment_status_id', $deliveredStatusId)->orWhere('title', self::REOPENED_LOG_TITLE))
+            $this->trackingLogs()->where(fn ($logs) => $logs->where('fulfillment_status_id', $deliveredStatusId)->orWhereIn('title', self::DELIVERY_CLOCK_RESET_LOG_TITLES))
                 ->reorder('logged_at', 'asc')->orderBy('id')->get(),
             (int) $deliveredStatusId,
         );
