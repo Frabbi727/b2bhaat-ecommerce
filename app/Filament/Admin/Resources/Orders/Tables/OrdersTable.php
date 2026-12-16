@@ -2,6 +2,8 @@
 
 namespace App\Filament\Admin\Resources\Orders\Tables;
 
+use App\Exceptions\FlashSaleUnavailableException;
+use App\Exceptions\InsufficientStockException;
 use App\Filament\Admin\Support\StatusColors;
 use App\Models\Order;
 use App\Models\OrderStatus;
@@ -310,6 +312,54 @@ class OrdersTable
                     ->body('Stock released and the buyer told by SMS.')
                     ->success()
                     ->send();
+            });
+    }
+
+    /**
+     * An admin takes back a cancellation made by mistake. The parcel goes back to processing and its stock is reserved
+     * again. No money moves, and the coupon is not re-applied.
+     */
+    public static function undoCancelParcelAction(): Action
+    {
+        $undoable = fn (Order $record) => $record->subOrders()
+            ->whereHas('fulfillmentStatus', fn (Builder $query) => $query->where('slug', 'cancelled'))
+            ->with(['fulfillmentStatus', 'seller.sellerProfile'])
+            ->get()
+            ->filter(fn (SubOrder $subOrder): bool => ParcelCancellationService::canUndoCancel($subOrder));
+
+        return Action::make('undoCancelParcel')
+            ->label('Undo cancellation')
+            ->icon(Heroicon::OutlinedArrowUturnLeft)
+            ->color('warning')
+            ->visible(fn (Order $record): bool => $undoable($record)->isNotEmpty())
+            ->modalHeading('Undo a cancellation?')
+            ->modalDescription('Puts the parcel back to processing and reserves its stock again. The coupon is not re-applied; the order keeps its discount.')
+            ->modalSubmitActionLabel('Undo cancellation')
+            ->schema([
+                Select::make('sub_order_id')
+                    ->label('Parcel')
+                    ->options(fn (Order $record): array => $undoable($record)
+                        ->mapWithKeys(fn (SubOrder $subOrder): array => [$subOrder->id => "#{$subOrder->sub_order_number} · ".($subOrder->seller?->sellerProfile?->store_name ?? $subOrder->seller?->name).' · '.Money::taka($subOrder->subtotal)])
+                        ->all())
+                    ->default(fn (Order $record): ?int => $undoable($record)->count() === 1 ? $undoable($record)->first()->id : null)
+                    ->required(),
+                TextInput::make('reason')
+                    ->label('Reason (kept in the tracking log)')
+                    ->required()
+                    ->maxLength(255),
+            ])
+            ->action(function (Order $record, array $data): void {
+                $subOrder = $record->subOrders()->whereKey($data['sub_order_id'])->firstOrFail();
+
+                try {
+                    app(ParcelCancellationService::class)->undoCancelByAdmin($subOrder, auth()->user(), trim((string) $data['reason']));
+                } catch (DomainException|InsufficientStockException|FlashSaleUnavailableException $exception) {
+                    Notification::make()->title('Cancellation not undone')->body($exception->getMessage())->danger()->send();
+
+                    return;
+                }
+
+                Notification::make()->title("Parcel #{$subOrder->sub_order_number} is back to processing")->success()->send();
             });
     }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Admin\Resources\SelfDeliveries;
 
+use App\Exceptions\FlashSaleUnavailableException;
 use App\Exceptions\InsufficientStockException;
 use App\Exceptions\InvalidStatusTransitionException;
 use App\Filament\Admin\Resources\SelfDeliveries\Pages\ListSelfDeliveries;
@@ -194,6 +195,24 @@ class SelfDeliveryResource extends Resource
                         ->modalDescription('For a refusal that turned out false. The parcel is recorded as delivered, its items leave stock again and the seller is charged the commission.')
                         ->schema([self::noteField()])
                         ->action(fn (SubOrder $record, array $data) => self::run(fn (SelfDeliveryResolutionService $service, User $admin) => $service->reverseToDelivered($record, $admin, $data['note']), 'Recorded as delivered')),
+
+                    Action::make('reopenDelivered')
+                        ->label('Not delivered yet')
+                        ->icon('heroicon-o-arrow-uturn-left')
+                        ->color('warning')
+                        ->visible(fn (SubOrder $record): bool => SelfDeliveryResolutionService::canReopenDelivered($record))
+                        ->modalDescription('For a parcel closed as delivered by mistake. It goes back to out for delivery with a fresh deadline. No money moves, so the commission already charged stays as it is.')
+                        ->schema([self::noteField()])
+                        ->action(fn (SubOrder $record, array $data) => self::run(fn (SelfDeliveryResolutionService $service, User $admin) => $service->reopenDelivered($record, $admin, $data['note']), 'Parcel reopened')),
+
+                    Action::make('reopenReturned')
+                        ->label('Never came back')
+                        ->icon('heroicon-o-arrow-uturn-left')
+                        ->color('warning')
+                        ->visible(fn (SubOrder $record): bool => SelfDeliveryResolutionService::canReopenReturned($record))
+                        ->modalDescription('For a parcel recorded as returned that never came back. It goes back to out for delivery with a fresh deadline and its stock is taken out again. No money moves.')
+                        ->schema([self::noteField()])
+                        ->action(fn (SubOrder $record, array $data) => self::run(fn (SelfDeliveryResolutionService $service, User $admin) => $service->reopenReturned($record, $admin, $data['note']), 'Parcel reopened')),
                 ])->label('More')->button()->color('gray'),
             ])
             ->emptyStateIcon(Heroicon::OutlinedHandRaised)
@@ -235,7 +254,7 @@ class SelfDeliveryResource extends Resource
 
         try {
             $callback(app(SelfDeliveryResolutionService::class), $admin);
-        } catch (DomainException|InvalidStatusTransitionException|InsufficientStockException $exception) {
+        } catch (DomainException|InvalidStatusTransitionException|InsufficientStockException|FlashSaleUnavailableException $exception) {
             Notification::make()->title('Not possible')->body($exception->getMessage())->danger()->send();
 
             return;
