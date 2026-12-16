@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace App\Services\Logistics;
 
+use App\Models\FulfillmentStatus;
 use App\Models\Order;
+use App\Models\OrderTrackingLog;
 use App\Models\SubOrder;
 use App\Models\User;
 use App\Models\WalletTransaction;
+use App\Services\Orders\OrderStatusReconciler;
 use App\Services\Settings\StoreConfigurationService;
 use App\Services\Sms\OrderNotificationService;
 use Carbon\CarbonInterface;
@@ -154,6 +157,64 @@ class SelfDeliveryResolutionService
         });
 
         DB::afterCommit(fn () => $this->safely(fn () => $this->notifications->sendDeliveryRequestDecision($subOrder->fresh() ?? $subOrder, true), $subOrder));
+    }
+
+    /**
+     * Admin takes back a wrongly closed "delivered": the parcel goes back out for delivery with a fresh clock.
+     * No money moves: the original charge stays, and settles once when the parcel is next closed.
+     */
+    public function reopenDelivered(SubOrder $subOrder, User $admin, string $reason): void
+    {
+        $reason = trim($reason);
+        if ($reason === '' || mb_strlen($reason) > 255) {
+            throw new DomainException('A reason of up to 255 characters is required.');
+        }
+
+        DB::transaction(function () use ($subOrder, $reason): void {
+            $order = Order::whereKey($subOrder->parent_order_id)->lockForUpdate()->firstOrFail();
+            $locked = SubOrder::whereKey($subOrder->getKey())->lockForUpdate()->with('fulfillmentStatus')->firstOrFail();
+
+            if (! self::canReopenDelivered($locked)) {
+                throw new DomainException('Only a self-delivered parcel closed automatically or by an admin, with no item returns and no released payout, can be reopened.');
+            }
+
+            $outForDelivery = FulfillmentStatus::where('slug', 'out_for_delivery')->firstOrFail();
+
+            // Without model events: the buyer gets no "out for delivery" text or email for a correction
+            SubOrder::withoutEvents(fn () => $locked->update(['fulfillment_status_id' => $outForDelivery->id, 'handover_confirmed_at' => null]));
+            $locked->recordAuditActivity('updated', ['fulfillment_status_id' => $locked->getOriginal('fulfillment_status_id')], ['fulfillment_status_id' => $outForDelivery->id]);
+            $this->restartSelfDeliveryClock($locked);
+
+            OrderTrackingLog::create([
+                'sub_order_id' => $locked->id,
+                'fulfillment_status_id' => $outForDelivery->id,
+                'title' => 'Corrected by admin: not delivered yet',
+                'description' => $reason,
+                'hub_location' => 'Admin review',
+                'logged_at' => now(),
+            ]);
+
+            app(OrderStatusReconciler::class)->reconcile($order);
+        });
+    }
+
+    public static function canReopenDelivered(SubOrder $subOrder): bool
+    {
+        return $subOrder->is_self_delivered
+            && $subOrder->fulfillmentStatus?->slug === 'delivered'
+            && in_array($subOrder->delivery_confirmed_by, [SubOrder::CONFIRMED_BY_AUTO, SubOrder::CONFIRMED_BY_ADMIN], true)
+            && ! $subOrder->returnRequests()->exists()
+            && ! WalletTransaction::where('sub_order_id', $subOrder->id)->where('transaction_type', WalletTransaction::TYPE_ESCROW_RELEASE)->exists();
+    }
+
+    /** A reopened parcel gets the full wait again before the daily job may close it. */
+    private function restartSelfDeliveryClock(SubOrder $locked): void
+    {
+        $locked->update([
+            'auto_confirm_after' => now()->addDays($this->config->getSelfDeliveryAutoConfirmDays()),
+            'self_delivery_reminded_at' => null,
+            'delivery_confirmed_by' => null,
+        ]);
     }
 
     public static function canUndoDelivered(SubOrder $subOrder): bool
