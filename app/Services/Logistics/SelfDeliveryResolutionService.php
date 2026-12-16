@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace App\Services\Logistics;
 
+use App\Exceptions\InsufficientStockException;
 use App\Models\FulfillmentStatus;
 use App\Models\Order;
 use App\Models\OrderTrackingLog;
+use App\Models\StockMovement;
 use App\Models\SubOrder;
 use App\Models\User;
 use App\Models\WalletTransaction;
+use App\Services\Inventory\StockMovementContext;
+use App\Services\Inventory\StockReservationService;
 use App\Services\Orders\OrderStatusReconciler;
 use App\Services\Settings\StoreConfigurationService;
 use App\Services\Sms\OrderNotificationService;
@@ -34,6 +38,7 @@ class SelfDeliveryResolutionService
         protected CourierStatusService $courierStatusService,
         protected StoreConfigurationService $config,
         protected OrderNotificationService $notifications,
+        protected StockReservationService $stockReservationService,
     ) {}
 
     /** The buyer says the parcel arrived. Also settles any waiting request: the buyer's word is the evidence. */
@@ -198,6 +203,62 @@ class SelfDeliveryResolutionService
 
             app(OrderStatusReconciler::class)->reconcile($order);
         });
+    }
+
+    /**
+     * Admin takes back a wrongly recorded "returned": the parcel goes back out for delivery with a fresh clock and
+     * its items leave stock again. Only a parcel that never settled any money. No money moves.
+     *
+     * @throws InsufficientStockException when the items were sold meanwhile
+     */
+    public function reopenReturned(SubOrder $subOrder, User $admin, string $reason): void
+    {
+        $reason = trim($reason);
+        if ($reason === '' || mb_strlen($reason) > 255) {
+            throw new DomainException('A reason of up to 255 characters is required.');
+        }
+
+        DB::transaction(function () use ($subOrder, $reason): void {
+            $order = Order::whereKey($subOrder->parent_order_id)->lockForUpdate()->firstOrFail();
+            $locked = SubOrder::whereKey($subOrder->getKey())->lockForUpdate()->with(['fulfillmentStatus', 'items'])->firstOrFail();
+
+            if (! self::canReopenReturned($locked)) {
+                throw new DomainException("This parcel's money was already settled and reversed, so it can't be reopened. Record a return or a seller adjustment instead.");
+            }
+
+            $stockItems = $locked->items->filter(fn ($item) => $item->variation_id)
+                ->map(fn ($item): array => ['variation_id' => $item->variation_id, 'quantity' => $item->quantity])->values()->all();
+            if ($stockItems !== []) {
+                StockMovementContext::run(StockMovement::REASON_ADJUSTMENT, $locked, fn () => $this->stockReservationService->reserveStock($stockItems), 'Return undone by admin: '.$reason);
+            }
+
+            $outForDelivery = FulfillmentStatus::where('slug', 'out_for_delivery')->firstOrFail();
+            $before = ['fulfillment_status_id' => $locked->fulfillment_status_id];
+
+            // Without model events: the buyer gets no "out for delivery" text or email for a correction
+            SubOrder::withoutEvents(fn () => $locked->update(['fulfillment_status_id' => $outForDelivery->id]));
+            $locked->recordAuditActivity('updated', $before, ['fulfillment_status_id' => $outForDelivery->id]);
+            $this->restartSelfDeliveryClock($locked);
+
+            OrderTrackingLog::create([
+                'sub_order_id' => $locked->id,
+                'fulfillment_status_id' => $outForDelivery->id,
+                'title' => 'Corrected by admin: never came back',
+                'description' => $reason,
+                'hub_location' => 'Admin review',
+                'logged_at' => now(),
+            ]);
+
+            app(OrderStatusReconciler::class)->reconcile($order);
+        });
+    }
+
+    public static function canReopenReturned(SubOrder $subOrder): bool
+    {
+        return $subOrder->is_self_delivered
+            && $subOrder->fulfillmentStatus?->slug === 'returned'
+            && ! WalletTransaction::where('sub_order_id', $subOrder->id)->exists()
+            && ! $subOrder->returnRequests()->exists();
     }
 
     public static function canReopenDelivered(SubOrder $subOrder): bool

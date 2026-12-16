@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Console\Commands\ReleaseDeliveredEscrowCommand;
+use App\Exceptions\InsufficientStockException;
 use App\Jobs\LogAuditJob;
 use App\Jobs\SendSmsJob;
 use App\Models\Accounting\AccountingJournalEntry;
 use App\Models\FulfillmentStatus;
 use App\Models\OrderTrackingLog;
 use App\Models\PaymentMethod;
+use App\Models\ProductVariation;
 use App\Models\ReturnRequest;
 use App\Models\SellerAccounting\SellerJournalEntry;
 use App\Models\SubOrder;
@@ -245,5 +247,112 @@ class SelfDeliveryMistakeUndoTest extends TestCase
 
         $this->travel(10)->hours();
         $this->assertTrue($due(), '50 hours after the second delivery');
+    }
+
+    /** Dispatches the parcel, then an admin marks it returned before any commission was charged. */
+    private function returnedBeforeAnyChargeParcel(): SubOrder
+    {
+        app(SelfDeliveryService::class)->dispatchSelfDelivery($this->subOrder->fresh());
+        $this->service()->markReturnedByAdmin($this->subOrder->fresh(), $this->admin, 'Came back');
+
+        $parcel = $this->subOrder->fresh();
+        $this->assertSame('returned', $parcel->fulfillmentStatus->slug);
+        $this->assertSame(0, WalletTransaction::where('sub_order_id', $parcel->id)->count());
+
+        return $parcel;
+    }
+
+    /** @return array<int, int> variation id => stock quantity of this parcel's items */
+    private function parcelStock(): array
+    {
+        $ids = $this->subOrder->items()->whereNotNull('variation_id')->pluck('variation_id');
+
+        return ProductVariation::whereIn('id', $ids)->pluck('stock_quantity', 'id')->map(fn ($stock): int => (int) $stock)->all();
+    }
+
+    public function test_reopen_returned_takes_stock_out_again(): void
+    {
+        $parcel = $this->returnedBeforeAnyChargeParcel();
+        $stockBefore = $this->parcelStock();
+        $this->assertNotEmpty($stockBefore);
+        $walletCount = WalletTransaction::count();
+        $journalCount = AccountingJournalEntry::count() + SellerJournalEntry::count();
+        $returnedId = $parcel->fulfillment_status_id;
+        Queue::fake();
+
+        $this->assertTrue(SelfDeliveryResolutionService::canReopenReturned($parcel));
+        $this->service()->reopenReturned($parcel, $this->admin, 'Parcel never came back');
+
+        $parcel = $this->subOrder->fresh();
+        $this->assertSame('out_for_delivery', $parcel->fulfillmentStatus->slug);
+        $this->assertNull($parcel->delivery_confirmed_by);
+        $this->assertNull($parcel->self_delivery_reminded_at);
+        $this->assertEqualsWithDelta(
+            now()->addDays(app(StoreConfigurationService::class)->getSelfDeliveryAutoConfirmDays())->getTimestamp(),
+            $parcel->auto_confirm_after->getTimestamp(),
+            5,
+        );
+
+        foreach ($this->subOrder->items()->whereNotNull('variation_id')->get() as $item) {
+            $this->assertSame($stockBefore[$item->variation_id] - $item->quantity, $this->parcelStock()[$item->variation_id]);
+        }
+
+        $this->assertSame($walletCount, WalletTransaction::count());
+        $this->assertSame($journalCount, AccountingJournalEntry::count() + SellerJournalEntry::count());
+
+        $log = OrderTrackingLog::where('sub_order_id', $parcel->id)->where('title', 'Corrected by admin: never came back')->first();
+        $this->assertNotNull($log);
+        $this->assertSame('Parcel never came back', $log->description);
+        $this->assertSame('Admin review', $log->hub_location);
+
+        $outForDeliveryId = FulfillmentStatus::where('slug', 'out_for_delivery')->value('id');
+        $payloads = Queue::pushed(LogAuditJob::class)->map(fn (LogAuditJob $job): array => $job->payload)
+            ->filter(fn (array $payload): bool => ($payload['auditable_id'] ?? null) === $parcel->id
+                && ($payload['new_values']['fulfillment_status_id'] ?? null) === $outForDeliveryId);
+        $this->assertCount(1, $payloads, 'The reopen is audited once');
+        $this->assertSame($returnedId, $payloads->first()['old_values']['fulfillment_status_id']);
+
+        Queue::assertNotPushed(SendSmsJob::class);
+    }
+
+    public function test_reopen_returned_refused_when_money_recorded(): void
+    {
+        $parcel = $this->autoClosedParcel();
+        $this->service()->undoDelivered($parcel, $this->admin, 'Never delivered');
+        $parcel = $this->subOrder->fresh();
+        $this->assertSame('returned', $parcel->fulfillmentStatus->slug);
+
+        $this->assertFalse(SelfDeliveryResolutionService::canReopenReturned($parcel));
+        $this->expectException(DomainException::class);
+        $this->expectExceptionMessage("This parcel's money was already settled and reversed, so it can't be reopened. Record a return or a seller adjustment instead.");
+
+        try {
+            $this->service()->reopenReturned($parcel, $this->admin, 'Try');
+        } finally {
+            $this->assertSame('returned', $this->subOrder->fresh()->fulfillmentStatus->slug);
+        }
+    }
+
+    public function test_reopen_returned_refused_when_stock_sold_meanwhile(): void
+    {
+        $parcel = $this->returnedBeforeAnyChargeParcel();
+        ProductVariation::whereIn('id', $this->subOrder->items()->whereNotNull('variation_id')->pluck('variation_id'))->update(['stock_quantity' => 0]);
+        $stockBefore = $this->parcelStock();
+
+        try {
+            $this->service()->reopenReturned($parcel, $this->admin, 'Parcel never came back');
+            $this->fail('Expected InsufficientStockException');
+        } catch (InsufficientStockException) {
+            $this->assertSame('returned', $this->subOrder->fresh()->fulfillmentStatus->slug);
+            $this->assertSame($stockBefore, $this->parcelStock());
+        }
+    }
+
+    public function test_reopen_returned_requires_a_reason(): void
+    {
+        $parcel = $this->returnedBeforeAnyChargeParcel();
+
+        $this->expectException(DomainException::class);
+        $this->service()->reopenReturned($parcel, $this->admin, '   ');
     }
 }
