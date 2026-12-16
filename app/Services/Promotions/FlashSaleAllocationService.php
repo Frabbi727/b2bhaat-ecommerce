@@ -96,4 +96,41 @@ class FlashSaleAllocationService
             $offer?->update(['units_sold' => max(0, (int) $offer->units_sold - $quantity)]);
         }
     }
+
+    /**
+     * The mirror of release(): take the flash-sale units back for order lines whose undo is being undone (a returned or
+     * cancelled parcel put back in play). The buyer already bought at that price, so the sale does not have to be live
+     * and the buyer's own limit is not checked. Only the offer's stock limit can refuse. Offers are locked in id order.
+     *
+     * @param  iterable<OrderItem>  $orderItems
+     *
+     * @throws FlashSaleUnavailableException when the offer no longer has enough units left
+     */
+    public function reclaim(iterable $orderItems): void
+    {
+        $units = [];
+        foreach ($orderItems as $item) {
+            if ($item->flash_sale_product_id) {
+                $units[(int) $item->flash_sale_product_id] = ($units[(int) $item->flash_sale_product_id] ?? 0) + (int) $item->quantity;
+            }
+        }
+
+        ksort($units);
+
+        foreach ($units as $offerId => $quantity) {
+            $offer = FlashSaleProduct::whereKey($offerId)->lockForUpdate()->first();
+            if ($offer === null) {
+                continue;
+            }
+
+            if ($offer->stock_limit !== null) {
+                $remaining = max(0, (int) $offer->stock_limit - (int) $offer->units_sold);
+                if ($quantity > $remaining) {
+                    throw FlashSaleUnavailableException::onlyLeft($remaining, (string) Product::query()->whereKey($offer->product_id)->value('title'));
+                }
+            }
+
+            $offer->increment('units_sold', $quantity);
+        }
+    }
 }

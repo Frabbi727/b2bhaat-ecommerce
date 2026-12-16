@@ -15,6 +15,7 @@ use App\Models\WalletTransaction;
 use App\Services\Inventory\StockMovementContext;
 use App\Services\Inventory\StockReservationService;
 use App\Services\Orders\OrderStatusReconciler;
+use App\Services\Promotions\FlashSaleAllocationService;
 use App\Services\Settings\StoreConfigurationService;
 use App\Services\Sms\OrderNotificationService;
 use Carbon\CarbonInterface;
@@ -225,6 +226,9 @@ class SelfDeliveryResolutionService
             if (! self::canReopenReturned($locked)) {
                 throw new DomainException("This parcel's money was already settled and reversed, so it can't be reopened. Record a return or a seller adjustment instead.");
             }
+
+            // Offers before stock, the same lock order checkout uses
+            app(FlashSaleAllocationService::class)->reclaim($locked->items);
 
             $stockItems = $locked->items->filter(fn ($item) => $item->variation_id)
                 ->map(fn ($item): array => ['variation_id' => $item->variation_id, 'quantity' => $item->quantity])->values()->all();

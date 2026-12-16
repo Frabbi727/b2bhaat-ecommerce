@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Console\Commands\ReleaseDeliveredEscrowCommand;
+use App\Exceptions\FlashSaleUnavailableException;
 use App\Exceptions\InsufficientStockException;
 use App\Jobs\LogAuditJob;
 use App\Jobs\SendSmsJob;
 use App\Models\Accounting\AccountingJournalEntry;
+use App\Models\FlashSale;
+use App\Models\FlashSaleProduct;
 use App\Models\FulfillmentStatus;
 use App\Models\OrderTrackingLog;
 use App\Models\PaymentMethod;
@@ -20,6 +23,7 @@ use App\Models\User;
 use App\Models\WalletTransaction;
 use App\Services\Logistics\SelfDeliveryResolutionService;
 use App\Services\Logistics\SelfDeliveryService;
+use App\Services\Promotions\FlashSaleAllocationService;
 use App\Services\Settings\StoreConfigurationService;
 use Database\Seeders\DemoCatalogSeeder;
 use Database\Seeders\SystemLookupSeeder;
@@ -345,7 +349,61 @@ class SelfDeliveryMistakeUndoTest extends TestCase
         } catch (InsufficientStockException) {
             $this->assertSame('returned', $this->subOrder->fresh()->fulfillmentStatus->slug);
             $this->assertSame($stockBefore, $this->parcelStock());
+            $this->assertFalse(OrderTrackingLog::where('sub_order_id', $parcel->id)->where('title', 'Corrected by admin: never came back')->exists());
         }
+    }
+
+    /** Puts the parcel's first line on a flash offer and returns it, with units_sold as the parcel's return left it. */
+    private function flashOfferOnFirstLine(FlashSale $sale, ?int $stockLimit, int $unitsSold): FlashSaleProduct
+    {
+        $item = $this->subOrder->items()->firstOrFail();
+        $offer = FlashSaleProduct::factory()->for($sale)->create([
+            'product_id' => $item->product_id, 'stock_limit' => $stockLimit, 'units_sold' => $unitsSold,
+        ]);
+        $item->update(['flash_sale_product_id' => $offer->id]);
+
+        return $offer;
+    }
+
+    public function test_reopen_returned_takes_flash_sale_units_back(): void
+    {
+        $parcel = $this->returnedBeforeAnyChargeParcel();
+        $quantity = (int) $this->subOrder->items()->firstOrFail()->quantity;
+        $offer = $this->flashOfferOnFirstLine(FlashSale::factory()->live()->create(), $quantity + 5, 3);
+
+        $this->service()->reopenReturned($parcel, $this->admin, 'Parcel never came back');
+
+        $this->assertSame(3 + $quantity, (int) $offer->fresh()->units_sold);
+    }
+
+    public function test_reopen_returned_refused_when_flash_offer_is_full(): void
+    {
+        $parcel = $this->returnedBeforeAnyChargeParcel();
+        $offer = $this->flashOfferOnFirstLine(FlashSale::factory()->live()->create(), 10, 10);
+        $stockBefore = $this->parcelStock();
+
+        try {
+            $this->service()->reopenReturned($parcel, $this->admin, 'Parcel never came back');
+            $this->fail('Expected FlashSaleUnavailableException');
+        } catch (FlashSaleUnavailableException) {
+            $this->assertSame('returned', $this->subOrder->fresh()->fulfillmentStatus->slug);
+            $this->assertSame(10, (int) $offer->fresh()->units_sold);
+            $this->assertSame($stockBefore, $this->parcelStock());
+            $this->assertFalse(OrderTrackingLog::where('sub_order_id', $parcel->id)->where('title', 'Corrected by admin: never came back')->exists());
+        }
+    }
+
+    public function test_reclaim_works_on_an_ended_sale_and_refuses_over_the_stock_limit(): void
+    {
+        $item = $this->subOrder->items()->firstOrFail();
+        $offer = $this->flashOfferOnFirstLine(FlashSale::factory()->ended()->create(), $item->quantity + 2, 2);
+        $item->refresh();
+
+        app(FlashSaleAllocationService::class)->reclaim([$item]);
+        $this->assertSame(2 + (int) $item->quantity, (int) $offer->fresh()->units_sold);
+
+        $this->expectException(FlashSaleUnavailableException::class);
+        app(FlashSaleAllocationService::class)->reclaim([$item]);
     }
 
     public function test_reopen_returned_requires_a_reason(): void
