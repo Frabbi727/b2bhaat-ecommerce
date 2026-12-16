@@ -113,10 +113,10 @@ class ReleaseDeliveredEscrowCommand extends Command
                     ->whereNull('escalated_at')
                     ->where('resolved_at', '>', now()->subHours(ReturnRequest::escalationWindowHours()))))])
             ->with([
-                // The first delivered entry is the delivery; later notes logged while delivered must not restart the clock
-                'trackingLogs' => fn ($query) => $query->where('fulfillment_status_id', $deliveredStatusId)->reorder('logged_at', 'asc'),
+                // The first delivered entry after any admin reopening is the delivery; later notes must not restart the clock
+                'trackingLogs' => fn ($query) => $query->where(fn ($logs) => $logs->where('fulfillment_status_id', $deliveredStatusId)->orWhere('title', SubOrder::REOPENED_LOG_TITLE))->reorder('logged_at', 'asc')->orderBy('id'),
                 'replacements.fulfillmentStatus',
-                'replacements.trackingLogs' => fn ($query) => $query->where('fulfillment_status_id', $deliveredStatusId)->reorder('logged_at', 'asc'),
+                'replacements.trackingLogs' => fn ($query) => $query->where(fn ($logs) => $logs->where('fulfillment_status_id', $deliveredStatusId)->orWhere('title', SubOrder::REOPENED_LOG_TITLE))->reorder('logged_at', 'asc')->orderBy('id'),
             ]);
     }
 
@@ -134,10 +134,11 @@ class ReleaseDeliveredEscrowCommand extends Command
     /** When the release clock started: the first delivery, or the latest replacement's delivery if that came later. */
     public static function deliveredAt(SubOrder $subOrder): Carbon
     {
-        $deliveredAt = $subOrder->trackingLogs->first()?->logged_at ?? $subOrder->updated_at;
+        $deliveredStatusId = (int) FulfillmentStatus::where('slug', 'delivered')->value('id');
+        $deliveredAt = SubOrder::deliveryLoggedAt($subOrder->trackingLogs, $deliveredStatusId) ?? $subOrder->updated_at;
 
         foreach ($subOrder->replacements as $replacement) {
-            $replacementDeliveredAt = $replacement->trackingLogs->first()?->logged_at ?? $replacement->updated_at;
+            $replacementDeliveredAt = SubOrder::deliveryLoggedAt($replacement->trackingLogs, $deliveredStatusId) ?? $replacement->updated_at;
             if ($replacementDeliveredAt->gt($deliveredAt)) {
                 $deliveredAt = $replacementDeliveredAt;
             }

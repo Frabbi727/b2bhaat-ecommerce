@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Console\Commands\ReleaseDeliveredEscrowCommand;
+use App\Jobs\LogAuditJob;
 use App\Jobs\SendSmsJob;
 use App\Models\Accounting\AccountingJournalEntry;
+use App\Models\FulfillmentStatus;
 use App\Models\OrderTrackingLog;
 use App\Models\PaymentMethod;
 use App\Models\ReturnRequest;
@@ -194,5 +197,53 @@ class SelfDeliveryMistakeUndoTest extends TestCase
 
         $this->expectException(DomainException::class);
         $this->service()->reopenDelivered($stale, $this->admin, 'Second admin');
+    }
+
+    public function test_reopen_audit_row_records_old_and_new_status_and_handover_time(): void
+    {
+        $parcel = $this->autoClosedParcel();
+        $deliveredId = $parcel->fulfillment_status_id;
+        $handoverAt = $parcel->handover_confirmed_at->toDateTimeString();
+
+        $this->service()->reopenDelivered($parcel, $this->admin, 'Seller marked it by mistake');
+
+        $outForDeliveryId = FulfillmentStatus::where('slug', 'out_for_delivery')->value('id');
+        $payloads = Queue::pushed(LogAuditJob::class)->map(fn (LogAuditJob $job): array => $job->payload)
+            ->filter(fn (array $payload): bool => ($payload['auditable_id'] ?? null) === $parcel->id
+                && ($payload['new_values']['fulfillment_status_id'] ?? null) === $outForDeliveryId);
+
+        $this->assertCount(1, $payloads, 'The reopen is audited once');
+        $entry = $payloads->first();
+        $this->assertSame($deliveredId, $entry['old_values']['fulfillment_status_id']);
+        $this->assertSame($handoverAt, $entry['old_values']['handover_confirmed_at']);
+        $this->assertNull($entry['new_values']['handover_confirmed_at']);
+    }
+
+    public function test_escrow_clock_restarts_from_the_second_delivery_after_a_reopen(): void
+    {
+        $parcel = $this->autoClosedParcel();
+        WalletTransaction::where('sub_order_id', $parcel->id)->firstOrFail()->replicate()->forceFill([
+            'transaction_type' => WalletTransaction::TYPE_ESCROW_HOLD,
+        ])->save();
+        $deliveredStatusId = (int) FulfillmentStatus::where('slug', 'delivered')->value('id');
+        $due = fn (): bool => ReleaseDeliveredEscrowCommand::isDueForRelease(
+            ReleaseDeliveredEscrowCommand::releasableParcels($deliveredStatusId)->whereKey($parcel->id)->firstOrFail(),
+            now()->subHours(app(StoreConfigurationService::class)->getEscrowHoldingPeriodHours()),
+        );
+
+        $this->travel(3)->days();
+        $this->assertTrue($due(), 'Original delivery is long past the holding period');
+
+        $this->service()->reopenDelivered($this->subOrder->fresh(), $this->admin, 'Not delivered yet');
+        $this->travel(1)->days();
+        $this->service()->confirmByBuyer($this->subOrder->fresh());
+        $this->assertSame('delivered', $this->subOrder->fresh()->fulfillmentStatus->slug);
+
+        $this->travel(40)->hours();
+        $this->assertFalse($due(), 'Only 40 hours after the second delivery');
+        $this->assertEqualsWithDelta(now()->subHours(40)->getTimestamp(), $this->subOrder->fresh()->deliveredAt()->getTimestamp(), 5);
+
+        $this->travel(10)->hours();
+        $this->assertTrue($due(), '50 hours after the second delivery');
     }
 }

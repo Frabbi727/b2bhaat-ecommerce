@@ -180,15 +180,17 @@ class SelfDeliveryResolutionService
 
             $outForDelivery = FulfillmentStatus::where('slug', 'out_for_delivery')->firstOrFail();
 
+            $before = ['fulfillment_status_id' => $locked->fulfillment_status_id, 'handover_confirmed_at' => $locked->handover_confirmed_at?->toDateTimeString()];
+
             // Without model events: the buyer gets no "out for delivery" text or email for a correction
             SubOrder::withoutEvents(fn () => $locked->update(['fulfillment_status_id' => $outForDelivery->id, 'handover_confirmed_at' => null]));
-            $locked->recordAuditActivity('updated', ['fulfillment_status_id' => $locked->getOriginal('fulfillment_status_id')], ['fulfillment_status_id' => $outForDelivery->id]);
+            $locked->recordAuditActivity('updated', $before, ['fulfillment_status_id' => $outForDelivery->id, 'handover_confirmed_at' => null]);
             $this->restartSelfDeliveryClock($locked);
 
             OrderTrackingLog::create([
                 'sub_order_id' => $locked->id,
                 'fulfillment_status_id' => $outForDelivery->id,
-                'title' => 'Corrected by admin: not delivered yet',
+                'title' => SubOrder::REOPENED_LOG_TITLE,
                 'description' => $reason,
                 'hub_location' => 'Admin review',
                 'logged_at' => now(),

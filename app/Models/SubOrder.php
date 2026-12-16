@@ -82,6 +82,9 @@ class SubOrder extends Model
 
     public const DECISION_CLOSED_BY_BUYER = 'closed_by_buyer';
 
+    /** Tracking-log title of an admin reopening a wrongly closed delivery; the delivery clock restarts after it. */
+    public const REOPENED_LOG_TITLE = 'Corrected by admin: not delivered yet';
+
     /** Dispatched parcel states an admin can recall. */
     public const RECALLABLE_STATUSES = ['shipped', 'in_transit', 'out_for_delivery'];
 
@@ -230,16 +233,35 @@ class SubOrder extends Model
      * When the consignment was delivered: the first "delivered" tracking log, falling back to the last update.
      * The escrow release and the return window both count from this moment.
      */
+    /**
+     * The delivery moment among logs sorted oldest first: the first "delivered" entry after the latest admin reopening
+     * (later notes logged while delivered must not restart the clock; a reopened parcel's earlier delivery doesn't count).
+     *
+     * @param  iterable<OrderTrackingLog>  $logs  delivered entries and reopening entries, oldest first
+     */
+    public static function deliveryLoggedAt(iterable $logs, int $deliveredStatusId): ?Carbon
+    {
+        $deliveredAt = null;
+        foreach ($logs as $log) {
+            if ($log->title === self::REOPENED_LOG_TITLE) {
+                $deliveredAt = null;
+            } elseif ($deliveredAt === null && (int) $log->fulfillment_status_id === $deliveredStatusId) {
+                $deliveredAt = Carbon::parse($log->logged_at);
+            }
+        }
+
+        return $deliveredAt;
+    }
+
     public function deliveredAt(): ?Carbon
     {
         $deliveredStatusId = FulfillmentStatus::where('slug', 'delivered')->value('id');
 
-        $loggedAt = $this->trackingLogs()
-            ->where('fulfillment_status_id', $deliveredStatusId)
-            // The first "delivered" entry: later notes (a return, a review request) keep the parcel's status and
-            // must not restart the 48-hour clock
-            ->reorder('logged_at', 'asc')
-            ->value('logged_at');
+        $loggedAt = self::deliveryLoggedAt(
+            $this->trackingLogs()->where(fn ($logs) => $logs->where('fulfillment_status_id', $deliveredStatusId)->orWhere('title', self::REOPENED_LOG_TITLE))
+                ->reorder('logged_at', 'asc')->orderBy('id')->get(),
+            (int) $deliveredStatusId,
+        );
 
         return $loggedAt !== null ? Carbon::parse($loggedAt) : $this->updated_at;
     }
